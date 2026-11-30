@@ -9,8 +9,7 @@ added.
 
 ## Status: beta
 
-This is a beta (`7.0.0-beta3`), built on the 7.x native SDKs, and the iOS SDK it
-bundles is itself a beta. `latest` and `beta` both point at it for now, so a plain
+This is a beta (`7.0.0-beta6`), built on the 7.x native SDKs (Android 7.6.1, iOS 7.1.0). `latest` and `beta` both point at it for now, so a plain
 `yarn add @bugsee/react-native` installs it; the `@beta` form in [Install](#install)
 keeps following betas once a stable release exists. The API can still change
 between betas.
@@ -103,7 +102,7 @@ option you leave unset takes the SDK's own default.
 
 ```ts
 const options = createDefaultLaunchOptions();
-options.triggerByShake = false;        // shake-to-report is ON by default in both SDKs
+options.triggerByShake = true;         // shake-to-report is OFF by default (iOS 7.1.0, Android 7.6.0)
 options.triggerByScreenshot = false;
 options.reportingUIEmailRequired = true;
 ```
@@ -600,9 +599,12 @@ against (`android.gradlePlugin` in
 
 ```groovy
 plugins {
-    id 'com.bugsee.android.gradle' version '4.0.8' apply false
+    id 'com.bugsee.android.gradle' version '4.1.1' apply false
 }
 ```
+
+Plugin 4.1.x needs the Android Gradle Plugin 8.6 or newer and Gradle 8.7 or newer (Gradle 9 is
+supported); on older ones the build fails early with a message saying so.
 
 `android/app/build.gradle` — apply it, and for native crash symbols add the
 NDK module at the SDK version the package pins. No `ndk.debugSymbolLevel` is
