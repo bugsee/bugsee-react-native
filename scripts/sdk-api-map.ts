@@ -24,6 +24,7 @@ const EXT = skip('native extension lookup and registration; extension SPIs are n
 const SANITIZER = skip('used inside the wrapper\'s own network-filter bridge, not callable from JavaScript');
 const EXCHANGE = skip('internal: builds the events addNetworkEvent and addBreadcrumb take');
 const DEBUG_OVERLAY = skip('an iOS SDK debug overlay for checking video capture; deliberately not exposed');
+const SDK_IDENTITY = skip('added in Android 7.6.1; not bridged yet (the version and build of the running SDK)');
 const STATUS = skip('derivable: `await getStatus()` against `Status.Launched`');
 
 export const ANDROID: Readonly<Record<string, Mapping>> = {
@@ -53,6 +54,8 @@ export const ANDROID: Readonly<Record<string, Mapping>> = {
   getHostLaunchOptions: rn('getHostLaunchOptions'),
   getLaunchOptions: rn('getLaunchOptions'),
   getLaunched: STATUS,
+  getSdkBuild: SDK_IDENTITY,
+  getSdkVersion: SDK_IDENTITY,
   getStatus: rn('getStatus'),
   getUserIdentifier: rn('getUserIdentifier'),
   getVideoFrameConsumer: skip('SPI for wrappers that feed their own video frames; this wrapper records natively'),
