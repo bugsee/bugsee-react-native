@@ -49,7 +49,13 @@ FOUNDATION_EXPORT int64_t BGSRNDeadlineMs(BOOL completionAwaited);
 /// is asked: it no longer calls live handlers on main, so the thread cannot
 /// tell. One that does not (up to 7.1.0) calls live handlers on the main
 /// thread and recovery ones off it, so the thread answers. Looked up at run
-/// time, so this builds against either.
+/// time, so this builds against either; a method by that name that is not a
+/// `BOOL` getter counts as no answer.
 FOUNDATION_EXPORT BOOL BGSRNReportCompletionAwaited(Class _Nullable sdk);
+
+/// Whether `BGSRNReportCompletionAwaited` takes `sdk`'s own answer: `sdk` has
+/// the class method `+reportHandlerCompletionAwaited`, taking nothing and
+/// returning `BOOL`.
+FOUNDATION_EXPORT BOOL BGSRNReportSdkAnswersCompletionAwaited(Class _Nullable sdk);
 
 NS_ASSUME_NONNULL_END
