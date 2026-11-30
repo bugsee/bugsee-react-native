@@ -201,6 +201,33 @@ exit 3`);
     expect(existsSync(lock)).toBe(false);
   });
 
+  it('gives back a lock it created but died before writing the owner of', () => {
+    // The state a SIGTERM leaves between `mkdir` and the owner write.
+    const result = run(`PACK_LOCK_DIR="${lock}"; PACK_LOCK_TOKEN=1.2; PACK_LOCK_CREATED=1
+mkdir "${lock}"
+pack_lock_release
+echo ok`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it('leaves a lock alone when it was killed before mkdir succeeded', () => {
+    // The token is recorded before mkdir; the directory belongs to someone else.
+    run(`mkdir "${lock}"; echo other > "${lock}/owner"`);
+    const result = run(`PACK_LOCK_DIR="${lock}"; PACK_LOCK_TOKEN=1.2
+pack_lock_release
+echo ok`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+    expect(readFileSync(join(lock, 'owner'), 'utf8').trim()).toBe('other');
+  });
+
+  it('does not keep the token after a wait that never got the lock', () => {
+    run(`mkdir "${lock}"; echo holder > "${lock}/owner"`);
+    const result = run(`pack_lock_acquire "${lock}" 0.1 || true
+echo "[$PACK_LOCK_TOKEN]"`);
+    expect(result.stdout.trim()).toBe('[]');
+  });
+
   it('gives up after the wait, with the stale-lock message, and leaves the holder alone', () => {
     run(`mkdir "${lock}"; echo holder > "${lock}/owner"`);
     const result = run(`pack_lock_acquire "${lock}" 0.1 || echo "returned $?"`);

@@ -21,6 +21,7 @@
 
 PACK_LOCK_DIR=""
 PACK_LOCK_TOKEN=""
+PACK_LOCK_CREATED=""
 
 pack_lock_acquire() {
   local lock="$1" seconds="${2:-300}" poll="${PACK_LOCK_POLL:-1}" waited=0
@@ -28,9 +29,15 @@ pack_lock_acquire() {
   local attempts
   attempts=$(awk -v s="$seconds" -v p="$poll" 'BEGIN { n = int(s / p); print (n < 1 ? 1 : n) }')
   while [[ "$waited" -lt "$attempts" ]]; do
+    # Recorded BEFORE mkdir, so an EXIT trap that fires right after it succeeds already knows the lock.
+    # PACK_LOCK_CREATED says whether mkdir actually made the directory: a signal before that must not
+    # remove a lock that someone else holds. What is left is the gap between mkdir returning and the
+    # next statement; a shell cannot make mkdir and an assignment one step.
+    PACK_LOCK_DIR="$lock"
+    PACK_LOCK_TOKEN="$$.$RANDOM$RANDOM"
+    PACK_LOCK_CREATED=""
     if mkdir "$lock" 2>/dev/null; then
-      PACK_LOCK_DIR="$lock"
-      PACK_LOCK_TOKEN="$$.$RANDOM$RANDOM"
+      PACK_LOCK_CREATED=1
       # Called as `pack_lock_acquire ... || exit 1`, where set -e does not apply inside, so a failed write
       # must be handled here: a lock with no owner could never be released by its holder, and every later
       # run would wait the full time and fail with a message blaming someone else.
@@ -39,11 +46,14 @@ pack_lock_acquire() {
         rmdir "$lock" 2>/dev/null || true
         PACK_LOCK_DIR=""
         PACK_LOCK_TOKEN=""
+        PACK_LOCK_CREATED=""
         echo "FAIL: could not record the owner in $lock" >&2
         return 1
       fi
       return 0
     fi
+    PACK_LOCK_DIR=""
+    PACK_LOCK_TOKEN=""
     waited=$((waited + 1))
     sleep "$poll"
   done
@@ -63,12 +73,16 @@ pack_lock_warn() {
 
 pack_lock_release() {
   [[ -n "$PACK_LOCK_TOKEN" ]] || return 0
-  local lock="$PACK_LOCK_DIR" token="$PACK_LOCK_TOKEN" owner=""
+  local lock="$PACK_LOCK_DIR" token="$PACK_LOCK_TOKEN" created="$PACK_LOCK_CREATED" owner=""
   # Cleared first: a trap that fires while this runs must not release twice.
   PACK_LOCK_DIR=""
   PACK_LOCK_TOKEN=""
+  PACK_LOCK_CREATED=""
+  # Never took it (a signal between recording the token and a successful mkdir): nothing to give back.
+  [[ -n "$created" ]] || return 0
   owner="$(cat "$lock/owner" 2>/dev/null || true)"
-  if [[ "$owner" == "$token" ]]; then
+  # An empty owner on a directory this run created: killed after mkdir, before the owner was written.
+  if [[ "$owner" == "$token" || ( -z "$owner" && -d "$lock" ) ]]; then
     rm -f "$lock/owner"
     rmdir "$lock" 2>/dev/null || true
     return 0

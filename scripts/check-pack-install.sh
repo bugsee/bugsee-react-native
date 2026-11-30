@@ -53,8 +53,9 @@ mkdir -p "$WORK/tarballs"
 # step, and is released only by the run that took it.
 # shellcheck source=scripts/pack-lock.sh
 source "$REPO/scripts/pack-lock.sh"
-# Set BEFORE the lock is taken, so a signal between mkdir and the end of acquire cannot leave it
-# behind. The release does nothing without a token and is idempotent, so this and the explicit one
+# Set BEFORE the lock is taken, so a signal during acquire is cleaned up by the release (which knows
+# whether mkdir made the directory). Only the instant between mkdir returning and the next statement
+# is not covered. The release does nothing without a token and is idempotent, so this and the explicit one
 # below can both run.
 trap 'pack_lock_release; [[ -n "${PACK_INSTALL_DIR:-}" ]] || rm -rf "$WORK"' EXIT
 pack_lock_acquire "${TMPDIR:-/tmp}/bugsee-pack-install.lock.d" 300 || exit 1
