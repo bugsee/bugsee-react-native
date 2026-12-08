@@ -25,7 +25,7 @@ describe('encodeExceptionOptions', () => {
     );
   });
 
-  it('only the domain encodes', () => {
+  it('the domain encodes', () => {
     expect(encodeExceptionOptions({ domain: 'auth' })).toBe('{"domain":"auth"}');
   });
 
@@ -36,6 +36,18 @@ describe('encodeExceptionOptions', () => {
     expect(() => encodeExceptionOptions({ includeVideo: true } as never)).toThrow(
       new TypeError('ExceptionOptions has unknown key "includeVideo"'),
     );
+  });
+
+  it('videoIncluded encodes beside the domain, and only a boolean is accepted', () => {
+    expect(encodeExceptionOptions({ videoIncluded: false })).toBe('{"videoIncluded":false}');
+    expect(encodeExceptionOptions({ domain: 'auth', videoIncluded: true })).toBe(
+      '{"domain":"auth","videoIncluded":true}',
+    );
+    for (const bad of [0, 1, 'false', null]) {
+      expect(() => encodeExceptionOptions({ videoIncluded: bad as unknown as boolean })).toThrow(
+        new TypeError('ExceptionOptions.videoIncluded must be a boolean'),
+      );
+    }
   });
 
   it('accepts a domain of exactly EXCEPTION_DOMAIN_MAX_LENGTH', () => {

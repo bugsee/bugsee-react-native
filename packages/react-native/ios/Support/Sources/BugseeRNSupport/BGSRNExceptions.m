@@ -52,12 +52,40 @@ static id Fail(NSError **out, NSError *made) {
     opts.domain = (NSString *)domain;
   }
 
+  id videoIncluded = object[@"videoIncluded"];
+  if (videoIncluded != nil) {
+    // Only a real boolean counts, as for the SDK: `0` and `1` are numbers.
+    if (![videoIncluded isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)videoIncluded) != CFBooleanGetTypeID()) {
+      return Fail(error, [NSError errorWithDomain:BGSRNExceptionsErrorDomain
+                                             code:1
+                                         userInfo:@{NSLocalizedDescriptionKey : @"videoIncluded must be a boolean"}]);
+    }
+    opts.videoExcluded = ![(NSNumber *)videoIncluded boolValue];
+  }
+
   // Unknown keys (labels, includeVideo, skipFrames, …) are ignored: JS already
   // rejects them, and a future key must not refuse a report the facade sent.
   if (error != NULL) {
     *error = nil;
   }
   return opts;
+}
+
++ (NSDictionary<NSString *, id> *)handledExceptionSDKOptions:(BGSRNExceptionOptions *)options {
+  NSMutableDictionary<NSString *, id> *out = [NSMutableDictionary dictionaryWithCapacity:3];
+  if (options.domain != nil) {
+    out[BugseeReportOptionDomain] = options.domain;
+  }
+  out[BugseeReportOptionSkipFrames] = @0;
+  if (options.videoExcluded) {
+    out[BugseeReportOptionVideoIncluded] = @NO;
+  }
+  return out;
+}
+
++ (NSDictionary<NSString *, id> *)uploadSDKOptions:(BGSRNExceptionOptions *)options {
+  return options.videoExcluded ? @{BugseeReportOptionVideoIncluded : @NO} : nil;
 }
 
 @end

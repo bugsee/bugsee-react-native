@@ -3,7 +3,7 @@
 // known platform; this suite is about `upload`, not about which one.
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 
-import Bugsee, { IssueSeverity } from '../index';
+import Bugsee, { IssueSeverity, type ReportOptions } from '../index';
 import { native } from '../__mocks__/native';
 
 jest.mock('../NativeBugsee', () => require('../__mocks__/native').nativeMock);
@@ -18,18 +18,19 @@ describe('upload', () => {
       'the description',
       0,
       null,
+      null,
     );
   });
 
   it('severity crosses by value', () => {
     Bugsee.upload('s', 'd', IssueSeverity.Critical);
-    expect(native.upload).toHaveBeenCalledWith('s', 'd', 4, null);
+    expect(native.upload).toHaveBeenCalledWith('s', 'd', 4, null, null);
     native.reset();
     Bugsee.upload('s', 'd', IssueSeverity.VeryLow);
-    expect(native.upload).toHaveBeenCalledWith('s', 'd', 1, null);
+    expect(native.upload).toHaveBeenCalledWith('s', 'd', 1, null, null);
     native.reset();
     Bugsee.upload('s', 'd', IssueSeverity.Blocker);
-    expect(native.upload).toHaveBeenCalledWith('s', 'd', 5, null);
+    expect(native.upload).toHaveBeenCalledWith('s', 'd', 5, null, null);
   });
 
   it('labels cross as a copy', () => {
@@ -73,29 +74,42 @@ describe('upload', () => {
     expect(native.upload).not.toHaveBeenCalled();
   });
 
-  it('a fifth argument throws TypeError and crosses nothing', () => {
+  it('a sixth argument throws TypeError and crosses nothing', () => {
     expect(() =>
       (Bugsee.upload as (...args: unknown[]) => void)(
         'summary',
         'description',
         IssueSeverity.High,
         ['a'],
+        { videoIncluded: false },
         true,
       ),
-    ).toThrow(
-      new TypeError(
-        'Bugsee.upload takes at most four arguments; 7.x has no includeVideo',
-      ),
-    );
+    ).toThrow(new TypeError('Bugsee.upload takes at most five arguments'));
     expect(native.upload).not.toHaveBeenCalled();
   });
 
-  it('upload has no fifth parameter', () => {
-    Bugsee.upload('summary', 'description', IssueSeverity.High, ['label']);
-    expect(() => {
-      // @ts-expect-error upload has no fifth parameter
-      Bugsee.upload('summary', 'description', IssueSeverity.High, ['label'], true);
-    }).toThrow(TypeError);
+  it('options.videoIncluded: false crosses as JSON text', () => {
+    Bugsee.upload('s', 'd', IssueSeverity.High, ['a'], { videoIncluded: false });
+    expect(native.upload).toHaveBeenCalledWith('s', 'd', 3, ['a'], '{"videoIncluded":false}');
+  });
+
+  it('options with nothing set cross as null', () => {
+    Bugsee.upload('s', 'd', undefined, undefined, {});
+    expect(native.upload).toHaveBeenCalledWith('s', 'd', 0, null, null);
+  });
+
+  it.each([[0], [1], ['no'], [null]])('a non-boolean videoIncluded %p throws and crosses nothing', (bad) => {
+    expect(() =>
+      Bugsee.upload('s', 'd', undefined, undefined, { videoIncluded: bad as unknown as boolean }),
+    ).toThrow(new TypeError('ReportOptions.videoIncluded must be a boolean'));
+    expect(native.upload).not.toHaveBeenCalled();
+  });
+
+  it('an unknown option key throws, naming the key and not its value', () => {
+    expect(() =>
+      Bugsee.upload('s', 'd', undefined, undefined, { includeVideo: false } as ReportOptions),
+    ).toThrow(new TypeError('ReportOptions has unknown key "includeVideo"'));
+    expect(native.upload).not.toHaveBeenCalled();
   });
 
   it('no message contains the rejected value', () => {

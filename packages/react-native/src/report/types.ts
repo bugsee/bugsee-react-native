@@ -127,8 +127,9 @@ export interface BugseeCreatedReport {
  * `getAttachmentNames()` before adding an attachment a previous delivery may
  * already have added.
  *
- * **Attachments.** A handler report takes up to 1000 attachments on both
- * platforms. A file is captured when it is added, and `move` is honoured.
+ * **Attachments.** A report holds at most 5 attachments of at most 3 MB each on both
+ * platforms (Android 7.7.0, iOS 7.2.0; it was 1000). An attachment past either limit is
+ * dropped and the SDK logs it. A file is captured when it is added, and `move` is honoured.
  * `onAfterReportCreated` must check `getAttachmentNames()` before adding.
  *
  * A mutation made after the callback settles, or after

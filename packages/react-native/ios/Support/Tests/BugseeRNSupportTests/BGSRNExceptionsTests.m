@@ -51,6 +51,33 @@
   [self assertBad:@"{\"domain\":3}"];
 }
 
+- (void)testVideoIncludedFalseLeavesTheVideoOut {
+  BGSRNExceptionOptions *opts = [self optionsFrom:@"{\"domain\":\"d\",\"videoIncluded\":false}"];
+  XCTAssertTrue(opts.videoExcluded);
+  NSDictionary *sdk = [BGSRNExceptions handledExceptionSDKOptions:opts];
+  XCTAssertEqualObjects(sdk[BugseeReportOptionDomain], @"d");
+  XCTAssertEqualObjects(sdk[BugseeReportOptionSkipFrames], @0);
+  XCTAssertEqualObjects(sdk[BugseeReportOptionVideoIncluded], @NO);
+  XCTAssertEqualObjects([BGSRNExceptions uploadSDKOptions:opts], @{BugseeReportOptionVideoIncluded : @NO});
+}
+
+- (void)testVideoIncludedTrueOrAbsentKeepsTheVideo {
+  for (NSString *json in @[ @"{\"videoIncluded\":true}", @"{}", @"{\"domain\":\"d\"}" ]) {
+    BGSRNExceptionOptions *opts = [self optionsFrom:json];
+    XCTAssertFalse(opts.videoExcluded, @"%@", json);
+    XCTAssertNil([BGSRNExceptions handledExceptionSDKOptions:opts][BugseeReportOptionVideoIncluded], @"%@", json);
+    XCTAssertNil([BGSRNExceptions uploadSDKOptions:opts], @"%@", json);
+  }
+  XCTAssertNil([BGSRNExceptions uploadSDKOptions:nil]);
+}
+
+- (void)testANonBooleanVideoIncludedIsAnError {
+  // The SDK counts only a boolean: 0 and 1 are numbers.
+  [self assertBad:@"{\"videoIncluded\":0}"];
+  [self assertBad:@"{\"videoIncluded\":1}"];
+  [self assertBad:@"{\"videoIncluded\":\"false\"}"];
+}
+
 - (void)testUnknownKeysAreIgnored {
   BGSRNExceptionOptions *opts =
       [self optionsFrom:@"{\"domain\":\"d\",\"labels\":[\"a\"],\"includeVideo\":true,\"skipFrames\":2,\"extra\":true}"];

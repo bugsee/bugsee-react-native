@@ -19,7 +19,10 @@ export class AndroidLaunchOptions extends BugseeLaunchOptions {
   }
 
   /**
-   * Query every logging source (system, radio, ...) rather than only the default ones.
+   * Has no effect: the log reader always runs a single `logcat` over the default buffers, so `true` changes
+   * neither the command line nor the captured lines. Kept so an existing configuration keeps loading.
+   *
+   * @deprecated Android 7.7.0 deprecated this option; it has no effect and will be removed.
    */
   get logsUseAllSources(): boolean | undefined {
     return this.$get('com.bugsee.option.capture.logs.allsources');
@@ -170,6 +173,19 @@ export class AndroidLaunchOptions extends BugseeLaunchOptions {
   }
   set detectAndReportExitLowMemory(value: boolean | undefined) {
     this.$set('com.bugsee.option.detect.exit.low_memory', value);
+  }
+
+  /**
+   * Report exits caused by the platform Memory Limiter (Android 17+), which terminates an app that keeps
+   * allocating past its per-app memory limit. Reported under the domain `AppExit::MemoryLimit`, as a crash
+   * unless {@link detectAndReportExitLowMemoryBackgroundAsError} applies. When this is `false` such a kill
+   * is not reported at all, not even as "other". The default is `true`. Android 7.7.0.
+   */
+  get detectAndReportExitMemoryLimit(): boolean | undefined {
+    return this.$get('com.bugsee.option.detect.exit.memory_limit');
+  }
+  set detectAndReportExitMemoryLimit(value: boolean | undefined) {
+    this.$set('com.bugsee.option.detect.exit.memory_limit', value);
   }
 
   /**
