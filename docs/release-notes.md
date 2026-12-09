@@ -4,6 +4,25 @@ Newest first. The npm packages `@bugsee/react-native` and `@bugsee/react-native-
 the same version. Each version also has a GitHub release with the packed tarballs and the generated list
 of merged pull requests.
 
+## Unreleased
+
+Native SDKs: **Android 7.7.0** (Gradle plugin **4.1.1**), **iOS 7.2.0**.
+
+- **Leave the video out of one report.** `Bugsee.upload(summary, description, severity, labels, { videoIncluded: false })`
+  and `Bugsee.logException(error, { videoIncluded: false })` leave the captured video out of that report.
+  Everything else in it is unchanged, and the bundle lists the video as absent. Only a boolean counts.
+  Earlier betas accepted `includeVideo`, which was never applied; it is still an error.
+- **Attachments.** A report now holds at most 5 attachments of at most 3 MB each, on both platforms (it was
+  1000). An attachment past either limit is dropped and the SDK logs it. A created report
+  (`createReport`) is stricter on iOS: the wrapper still accepts 3 (it was 3 before) and rejects the
+  fourth with `E_REPORT_ATTACHMENT_REJECTED`; on Android it is 5, and the extra is rejected the same way.
+- **Android: memory-limit kills.** New launch option `detectAndReportExitMemoryLimit` (default `true`) reports
+  an app killed by the Android 17 Memory Limiter, under the domain `AppExit::MemoryLimit`.
+- **Android: `logsUseAllSources` is deprecated.** It has no effect and will be removed.
+- iOS: report handlers are no longer called on the main thread. A callback that needs the UI hops to it
+  asynchronously. The package already adapts to this.
+- Creating or uploading a report while the SDK is not launched now logs a warning and does nothing (Android).
+
 ## 7.0.0-beta6
 
 Native SDKs: **Android 7.6.1** (Gradle plugin **4.1.1**), **iOS 7.1.0**. npm dist-tags `beta` and `latest`.
