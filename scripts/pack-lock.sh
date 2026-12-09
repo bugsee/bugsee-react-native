@@ -82,6 +82,9 @@ pack_lock_release() {
   [[ -n "$created" ]] || return 0
   owner="$(cat "$lock/owner" 2>/dev/null || true)"
   # An empty owner on a directory this run created: killed after mkdir, before the owner was written.
+  # Known limit: if the lock was removed externally and another run has just re-created it and not yet
+  # written its owner, this takes that fresh lock too. It needs two unlikely events at once, and telling
+  # the two directories apart would need an atomic "create with owner inside", which a shell cannot do.
   if [[ "$owner" == "$token" || ( -z "$owner" && -d "$lock" ) ]]; then
     rm -f "$lock/owner"
     rmdir "$lock" 2>/dev/null || true

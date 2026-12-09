@@ -66,18 +66,23 @@ test ! -e "${lock}"`);
     const guard = join(dir, 'inside.d');
     const log = join(dir, 'log');
     writeFileSync(log, '');
+    const stamp = '$(date +%s.%N)';
     const worker = (id: number) => `
       pack_lock_acquire "${lock}" 60
-      if ! mkdir "${guard}" 2>/dev/null; then echo "OVERLAP ${id}" >> "${log}"; fi
+      echo "${stamp} acquired ${id} owner=$(cat "${lock}/owner" 2>&1 | tr '\\n' ' ') token=$PACK_LOCK_TOKEN" >> "${log}"
+      if ! mkdir "${guard}" 2>/dev/null; then echo "${stamp} OVERLAP ${id}" >> "${log}"; fi
       sleep 0.03
       rmdir "${guard}" 2>/dev/null || true
-      echo "done ${id}" >> "${log}"
-      pack_lock_release`;
+      echo "${stamp} done ${id}" >> "${log}"
+      pack_lock_release
+      echo "${stamp} released ${id}" >> "${log}"`;
     const results = await Promise.all(Array.from({ length: 12 }, (_, id) => runAsync(worker(id))));
-    expect(results.map((r) => r.status)).toEqual(results.map(() => 0));
     const lines = readFileSync(log, 'utf8').trim().split('\n');
-    expect(lines.filter((line) => line.startsWith('OVERLAP'))).toEqual([]);
-    expect(lines.filter((line) => line.startsWith('done'))).toHaveLength(12);
+    // The whole timeline is the failure message: the Linux-only overlap was not reproducible on macOS.
+    const timeline = [...lines].sort().join('\n') + '\n' + results.map((r) => r.stderr).join('');
+    if (lines.some((line) => line.includes('OVERLAP'))) throw new Error(`overlap:\n${timeline}`);
+    expect(results.map((r) => r.status)).toEqual(results.map(() => 0));
+    expect(lines.filter((line) => line.includes(' done '))).toHaveLength(12);
     expect(existsSync(lock)).toBe(false);
   });
 
