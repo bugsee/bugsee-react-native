@@ -1,5 +1,5 @@
 {
-  "android": { "previous": "7.4.2", "current": "7.6.1" },
-  "ios": { "previous": "7.0.0", "current": "7.1.0" },
+  "android": { "previous": "7.6.1", "current": "7.7.0" },
+  "ios": { "previous": "7.1.0", "current": "7.2.0" },
   "acknowledgedRemovals": []
 }
