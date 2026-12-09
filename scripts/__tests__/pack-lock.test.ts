@@ -66,19 +66,50 @@ test ! -e "${lock}"`);
     const guard = join(dir, 'inside.d');
     const log = join(dir, 'log');
     writeFileSync(log, '');
+    const stamp = '$(date +%s.%N)';
     const worker = (id: number) => `
       pack_lock_acquire "${lock}" 60
-      if ! mkdir "${guard}" 2>/dev/null; then echo "OVERLAP ${id}" >> "${log}"; fi
+      echo "${stamp} acquired ${id} owner=$(cat "${lock}/owner" 2>&1 | tr '\\n' ' ') token=$PACK_LOCK_TOKEN" >> "${log}"
+      if ! mkdir "${guard}" 2>/dev/null; then echo "${stamp} OVERLAP ${id}" >> "${log}"; fi
       sleep 0.03
       rmdir "${guard}" 2>/dev/null || true
-      echo "done ${id}" >> "${log}"
-      pack_lock_release`;
+      echo "${stamp} done ${id}" >> "${log}"
+      pack_lock_release
+      echo "${stamp} released ${id}" >> "${log}"`;
     const results = await Promise.all(Array.from({ length: 12 }, (_, id) => runAsync(worker(id))));
-    expect(results.map((r) => r.status)).toEqual(results.map(() => 0));
     const lines = readFileSync(log, 'utf8').trim().split('\n');
-    expect(lines.filter((line) => line.startsWith('OVERLAP'))).toEqual([]);
-    expect(lines.filter((line) => line.startsWith('done'))).toHaveLength(12);
+    // The whole timeline is the failure message: the Linux-only overlap was not reproducible on macOS.
+    const timeline = [...lines].sort().join('\n') + '\n' + results.map((r) => r.stderr).join('');
+    if (lines.some((line) => line.includes('OVERLAP'))) throw new Error(`overlap:\n${timeline}`);
+    expect(results.map((r) => r.status)).toEqual(results.map(() => 0));
+    expect(lines.filter((line) => line.includes(' done '))).toHaveLength(12);
     expect(existsSync(lock)).toBe(false);
+  });
+
+  it('gives the lock back when the owner cannot be recorded, instead of leaking it', () => {
+    // A write that fails after mkdir (read-only temp dir, ENOSPC). `printf` is overridden so that the
+    // test does not depend on file permissions, which root ignores. The redirect still creates `owner`.
+    const result = run(`printf() { return 1; }
+pack_lock_acquire "${lock}" 5 && echo "acquired" || echo "acquire returned $?"
+test ! -e "${lock}" && echo "no lock left behind"
+unset -f printf
+pack_lock_acquire "${lock}" 1 && echo "free again"`);
+    expect(result.stdout).toContain('acquire returned 1');
+    expect(result.stdout).not.toContain('\nacquired');
+    expect(result.stdout).toContain('no lock left behind');
+    expect(result.stdout).toContain('free again');
+    expect(result.stderr).toContain(`could not record the owner in ${lock}`);
+  });
+
+  it('does not report a lock it gave back as held by another run on a later release', () => {
+    const result = run(`printf() { return 1; }
+pack_lock_acquire "${lock}" 5 || true
+unset -f printf
+pack_lock_release
+echo done`);
+    expect(result.stdout).toContain('done');
+    expect(result.stderr).not.toContain('held by another run');
+    expect(result.stderr).not.toContain('was removed while it was held');
   });
 
   it('does not fail the run when the lock has been removed while held', () => {
@@ -90,6 +121,49 @@ echo survived`);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('survived');
     expect(result.stderr).toContain('was removed while it was held');
+  });
+
+  describe('a lost lock is surfaced where a green job would show it', () => {
+    const lost = `pack_lock_acquire "${'${LOCK}'}" 5
+rm -rf "${'${LOCK}'}"
+pack_lock_release`;
+
+    it('prints a GitHub Actions warning annotation on stdout when running there', () => {
+      const result = run(lost.replace(/\$\{LOCK\}/g, lock), { GITHUB_ACTIONS: 'true' });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('::warning title=pack-install lock::');
+      expect(result.stdout).toContain('was removed while it was held');
+      expect(result.stdout).toContain('please report this run');
+    });
+
+    it('also annotates the case of a lock another run now holds', () => {
+      const result = run(
+        `pack_lock_acquire "${lock}" 5
+rm -rf "${lock}"
+mkdir "${lock}"
+echo other > "${lock}/owner"
+pack_lock_release`,
+        { GITHUB_ACTIONS: 'true' },
+      );
+      expect(result.stdout).toContain('::warning title=pack-install lock::');
+      expect(result.stdout).toContain('is held by another run now');
+    });
+
+    it('prints no annotation outside GitHub Actions, only the stderr line', () => {
+      const env = { ...process.env } as Record<string, string>;
+      delete env.GITHUB_ACTIONS;
+      const result = spawnSync('bash', ['-c', `set -euo pipefail\nsource "${lib}"\n${lost.replace(/\$\{LOCK\}/g, lock)}`], {
+        encoding: 'utf8',
+        env: { ...env, PACK_LOCK_POLL: '0.02' },
+      });
+      expect(result.stdout).not.toContain('::warning');
+      expect(result.stderr).toContain('was removed while it was held');
+    });
+
+    it('keeps the stderr line on Actions too, for a run read outside the annotations', () => {
+      const result = run(lost.replace(/\$\{LOCK\}/g, lock), { GITHUB_ACTIONS: 'true' });
+      expect(result.stderr).toContain('warning: ');
+    });
   });
 
   it('never removes a lock another run took after ours was lost', () => {
@@ -132,6 +206,33 @@ exit 3`);
     expect(existsSync(lock)).toBe(false);
   });
 
+  it('gives back a lock it created but died before writing the owner of', () => {
+    // The state a SIGTERM leaves between `mkdir` and the owner write.
+    const result = run(`PACK_LOCK_DIR="${lock}"; PACK_LOCK_TOKEN=1.2; PACK_LOCK_CREATED=1
+mkdir "${lock}"
+pack_lock_release
+echo ok`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it('leaves a lock alone when it was killed before mkdir succeeded', () => {
+    // The token is recorded before mkdir; the directory belongs to someone else.
+    run(`mkdir "${lock}"; echo other > "${lock}/owner"`);
+    const result = run(`PACK_LOCK_DIR="${lock}"; PACK_LOCK_TOKEN=1.2
+pack_lock_release
+echo ok`);
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+    expect(readFileSync(join(lock, 'owner'), 'utf8').trim()).toBe('other');
+  });
+
+  it('does not keep the token after a wait that never got the lock', () => {
+    run(`mkdir "${lock}"; echo holder > "${lock}/owner"`);
+    const result = run(`pack_lock_acquire "${lock}" 0.1 || true
+echo "[$PACK_LOCK_TOKEN]"`);
+    expect(result.stdout.trim()).toBe('[]');
+  });
+
   it('gives up after the wait, with the stale-lock message, and leaves the holder alone', () => {
     run(`mkdir "${lock}"; echo holder > "${lock}/owner"`);
     const result = run(`pack_lock_acquire "${lock}" 0.1 || echo "returned $?"`);
@@ -164,6 +265,14 @@ describe('check-pack-install.sh takes the lock through the library', () => {
   it('releases from the EXIT trap as well as explicitly', () => {
     expect(source).toMatch(/trap 'pack_lock_release;[^']*' EXIT/);
     expect(source.match(/^pack_lock_release$/gm)).toHaveLength(1);
+  });
+
+  it('installs the EXIT trap before it takes the lock, so a signal in between cannot leak it', () => {
+    const trapAt = source.search(/trap 'pack_lock_release;[^']*' EXIT/);
+    const acquireAt = source.indexOf('pack_lock_acquire "');
+    expect(trapAt).toBeGreaterThan(-1);
+    expect(acquireAt).toBeGreaterThan(-1);
+    expect(trapAt).toBeLessThan(acquireAt);
   });
 
   it('sources the library from the repo, not the working directory', () => {
