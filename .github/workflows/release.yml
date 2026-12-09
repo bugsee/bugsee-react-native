@@ -101,6 +101,11 @@ jobs:
       - name: Release gate (metadata, one version, peer ranges)
         run: node scripts/check-publishable.mjs
 
+      # Never publish options the pinned SDKs do not agree with: a key the SDK does not register is
+      # silently ignored, and one it added without an accessor is unreachable.
+      - name: Option manifests (published by each pinned SDK release)
+        run: yarn check:options-manifests
+
       # Inputs go in through the environment, never interpolated into the script text: a `${{ }}`
       # inside `run:` is textually pasted into the shell.
       - name: Dry-run publish
@@ -110,7 +115,7 @@ jobs:
         run: node scripts/publish-all.mjs --tag "$NPM_TAG" --also-tag "$ALSO_TAG" --dry-run --pack-to "$RUNNER_TEMP/tarballs"
 
       # The bytes that passed the gates are the bytes `publish` uploads to npm.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarballs
           path: ${{ runner.temp }}/tarballs

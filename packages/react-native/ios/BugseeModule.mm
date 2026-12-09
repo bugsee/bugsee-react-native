@@ -7,6 +7,11 @@
 // with "use of '@import' when C++ modules are disabled", and then with a
 // cascade of undeclared identifiers that hides the real cause.
 #import <Bugsee/Bugsee.h>
+// 7.0 GA moves the wrapper contract to the Bugsee.SPI submodule (BugseeSPI.h);
+// the 7.0 betas declare it in Bugsee.h.
+#if __has_include(<Bugsee/BugseeSPI.h>)
+#import <Bugsee/BugseeSPI.h>
+#endif
 #import <UIKit/UIKit.h>
 #import <os/lock.h>
 
@@ -26,6 +31,7 @@
 #import <BugseeRNSupport/BGSRNEventBus.h>
 #import <BugseeRNSupport/BGSRNTokens.h>
 #import <BugseeRNSupport/BGSRNReportHandlerBridge.h>
+#import <BugseeRNSupport/BGSRNReportDeadlines.h>
 #import <BugseeRNSupport/BGSRNReportOps.h>
 #import <BugseeRNSupport/BGSRNGuardedEmit.h>
 #import <BugseeRNSupport/BGSRNValues.h>
@@ -58,6 +64,7 @@
 #import "BGSRNEventBus.h"
 #import "BGSRNTokens.h"
 #import "BGSRNReportHandlerBridge.h"
+#import "BGSRNReportDeadlines.h"
 #import "BGSRNReportOps.h"
 #import "BGSRNGuardedEmit.h"
 #import "BGSRNValues.h"
@@ -183,22 +190,24 @@ static BGSRNReactRootOriginTracker *BGSRNSecureOriginTracker(void);
 /// Through the report handler bridge, for the same reason lifecycle events go
 /// through the bus: this wrapper outlives every JS runtime.
 ///
-/// The thread is the only thing that tells the two paths apart. Live reports
-/// arrive on MAIN, dispatched there with `dispatch_async`; recovered ones
-/// arrive off main (see BGSRNReportDeadlines.h). Both reach JS, with different
-/// deadlines. Nothing on this path may hop to main -- not because the SDK is
-/// blocked on main waiting for us (it isn't: the completion is a
-/// thread-agnostic run-once that hops to the SDK's own private queue, and main
-/// is never held for it), but because there is no need to, and an op that did
-/// would queue behind whatever UI work is already on main, eating into the
-/// handle's deadline for nothing.
+/// `BGSRNReportCompletionAwaited` tells the two paths apart, read here before
+/// anything hops: the SDK's own answer where it has one (bugsee-cocoa#355,
+/// which moved live reports off main), the thread on an SDK without it (up to
+/// 7.1.0 live reports arrive on MAIN, recovered ones off main). See
+/// BGSRNReportDeadlines.h. Both reach JS, with different deadlines. Nothing on
+/// this path may hop to main -- not because the SDK is blocked on main waiting
+/// for us (it isn't: the completion is a thread-agnostic run-once that hops to
+/// the SDK's own private queue, and main is never held for it), but because
+/// there is no need to, and an op that did would queue behind whatever UI work
+/// is already on main (or, during a hang, behind the hang itself), eating into
+/// the handle's deadline for nothing.
 - (void)onBeforeReportCreated:(id<BGSReportContract>)report
                 isTerminating:(BOOL)isTerminating
                    completion:(BGSCallback)completion {
   [BGSRNReportHandlerBridge.shared dispatchPhase:BGSRNReportPhaseBefore
                                           report:report
                                    isTerminating:isTerminating
-                                    onMainThread:NSThread.isMainThread
+                               completionAwaited:BGSRNReportCompletionAwaited([Bugsee class])
                                       completion:completion];
 }
 
@@ -208,7 +217,7 @@ static BGSRNReactRootOriginTracker *BGSRNSecureOriginTracker(void);
   [BGSRNReportHandlerBridge.shared dispatchPhase:BGSRNReportPhaseAfter
                                           report:report
                                    isTerminating:isTerminating
-                                    onMainThread:NSThread.isMainThread
+                               completionAwaited:BGSRNReportCompletionAwaited([Bugsee class])
                                       completion:completion];
 }
 

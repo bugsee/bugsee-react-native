@@ -76,11 +76,11 @@ static NSString *_Nullable SafeType(id<BGSReportContract> report) {
   BGSRNReportSchedulerCancel _cancel;
   BGSRNReportOutcomeLog _log;
 
-  /// Guards everything below. The SDK dispatches on main (live) or its own
-  /// threads (recovery), JS completes and reads on the module's queue, and
-  /// deadlines fire on the scheduler's: all of them meet here. Never held
-  /// while calling out -- not the SDK's completion, not the sink, not the
-  /// scheduler.
+  /// Guards everything below. The SDK dispatches on main or its handler queue
+  /// (live) or its own threads (recovery), JS completes and reads on the
+  /// module's queue, and deadlines fire on the scheduler's: all of them meet
+  /// here. Never held while calling out -- not the SDK's completion, not the
+  /// sink, not the scheduler.
   os_unfair_lock _lock;
   __weak id _sink;
   BGSRNReportRequestBlock _block;
@@ -177,7 +177,7 @@ static NSString *_Nullable SafeType(id<BGSReportContract> report) {
 - (void)dispatchPhase:(BGSRNReportPhase)phase
                report:(id<BGSReportContract>)report
         isTerminating:(BOOL)isTerminating
-         onMainThread:(BOOL)onMain
+    completionAwaited:(BOOL)completionAwaited
            completion:(BGSCallback)completion {
   // The process dies when this returns; nothing asynchronous survives it.
   // Never YES on iOS today, but the contract allows it.
@@ -203,9 +203,9 @@ static NSString *_Nullable SafeType(id<BGSReportContract> report) {
     return;
   }
 
-  // Live (main) or recovery (off main): see BGSRNReportDeadlines.h. Unlike
-  // Android, recovery still reaches JS.
-  const int64_t deadlineMs = BGSRNDeadlineMs(onMain);
+  // Live or recovery: see BGSRNReportDeadlines.h. Unlike Android, recovery
+  // still reaches JS.
+  const int64_t deadlineMs = BGSRNDeadlineMs(completionAwaited);
   // The task holds the handle itself, not its id: a deadline that was already
   // running when JS completed must still hit the guard.
   id timer = _schedule(^{
