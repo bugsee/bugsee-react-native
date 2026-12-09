@@ -1,4 +1,5 @@
 import type { ConfigPlugin } from '@expo/config-plugins';
+import type { HoldableFilter } from './manifest';
 export type AppTokenOption = string | {
     ios?: string;
     android?: string;
@@ -51,6 +52,18 @@ export interface BugseePluginProps {
      * versions wrote. JS source-map hooks stay either way.
      */
     nativeCrashReporting?: boolean;
+    /**
+     * Defaults on. `false` stops the plugin editing android/settings.gradle,
+     * android/build.gradle and android/app/build.gradle at all, so a project
+     * whose Gradle files are Kotlin DSL (`.gradle.kts`), which the plugin
+     * refuses, can still prebuild. You then make those edits by hand (package
+     * README, "Android source maps"). Edits an earlier prebuild already made
+     * stay as they are, and later option changes (`uploadSymbols`,
+     * `nativeCrashReporting`, `gradlePluginVersion`) no longer reach these
+     * files; change them by hand too. Everything else the plugin does
+     * (bugsee.properties, gradle.properties, the manifest, iOS) is unchanged.
+     */
+    editGradleFiles?: boolean;
     /** Defaults to native-versions.json `android.gradlePlugin`. */
     gradlePluginVersion?: string;
     /** Defaults off. Writes `com.bugsee.app-token` manifest meta-data. */
@@ -71,6 +84,20 @@ export interface BugseePluginProps {
      * one of these again.
      */
     endpoint?: string;
+    /**
+     * Android only; defaults off. Keeps the JS log, network and breadcrumb
+     * filters fail closed from process start. With `autoLaunch` the SDK records
+     * before JavaScript has run, so until `setLogFilter` / `setNetworkFilter` /
+     * `setBreadcrumbFilter` installs the app's filter, everything is recorded
+     * unfiltered. `true` holds all three; a list holds those named. A held
+     * filter drops its events (log lines, network events, breadcrumbs) until JS
+     * calls that `setXFilter`, with a function (filtering) or `null` (no filter,
+     * pass-through). An app that never calls one therefore records none of that
+     * kind, so only list the filters the app installs. Meant for `autoLaunch`:
+     * not verified with a JS `launch()`.
+     * A later prebuild without it removes the meta-data again.
+     */
+    holdFilters?: boolean | readonly HoldableFilter[];
 }
 /** The Info.plist key the iOS native module reads `endpoint` from. */
 export declare const IOS_ENDPOINT_PLIST_KEY = "BugseeReactNativeEndpoint";

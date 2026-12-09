@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Least privilege: no job here writes to the repo, issues or PRs.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -26,15 +30,21 @@ jobs:
     name: lint, typecheck, unit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      # corepack before setup-node: its yarn cache needs the pinned Yarn.
+      - run: corepack enable
       - uses: actions/setup-node@v7
         with:
           node-version: '22.18'
+          cache: yarn
       - run: corepack enable
       - run: yarn install --immutable
       - run: yarn lint
       - run: yarn typecheck
       - run: yarn test
+      # What each native SDK published for the pinned version against the option fixtures this package
+      # ships. Needs the network (download.bugsee.com) and fails when it cannot look.
+      - run: yarn check:options-manifests
 
   # Mutation gates. Each fails the build under its config's break threshold.
   # The point is not the number: tests that assert nothing still pass, and
@@ -44,7 +54,7 @@ jobs:
   # shard count. That workflow cuts the gate into N jobs (scripts/
   # cli-mutation.ts): Stryker places a mutant only when a `mutate` range holds
   # all of it, so the cuts fall only between lines no mutant spans, and shards
-  # are balanced by mutant count. Each shard runs with `break` lifted and
+  # are balanced by estimated cost (GATE_COSTS). Each shard runs with `break` lifted and
   # uploads its JSON report; the gate's `score` job merges them, checks the
   # merged mutant count against the plan, and enforces `break` on the whole
   # through mutation-testing-metrics, the calculation Stryker itself uses. The
@@ -72,8 +82,11 @@ jobs:
   # killed, and without them it scores 92. The configs cap concurrency at 3
   # for laptops; a runner has 4 vCPUs. Before: src 36-49 min, scripts 13-22
   # min, one job each; plugin did not finish. At 3/2/10 shards: src 6-18,
-  # scripts 3-17, plugin 4-17 min a shard. Shards balance by mutant count,
-  # not cost (raw-messages.ts and index.ts mutants are dearer), hence 4/3.
+  # scripts 3-17, plugin 4-17 min a shard. Shards used to balance by mutant
+  # count, not cost (raw-messages.ts and secure/ mutants are dearer); they now
+  # balance by GATE_COSTS in scripts/mutation-shards.ts (docs/ci/2026-10-stryker-speedup.md).
+  # src is now 6: its slowest of 4 shards took 22-36 min on every PR touching
+  # src, which made it the critical path of the whole run.
   #
   # Tests that read files at runtime (the corpus a parser is scored against)
   # list those paths in GATE_INPUTS in scripts/mutation-shards.ts.
@@ -86,8 +99,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       gates: ${{ steps.scope.outputs.gates }}
+      app: ${{ steps.changes.outputs.app }}
+      android: ${{ steps.changes.outputs.android }}
+      ios: ${{ steps.changes.outputs.ios }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # A pull request checks out its merge commit; its first parent is
           # the base branch, so HEAD^1..HEAD is exactly what the PR changes.
@@ -98,9 +114,23 @@ jobs:
       - id: scope
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
-            git diff --name-only HEAD^1 HEAD | tee /dev/stderr | node scripts/cli-mutation.ts scope >> "$GITHUB_OUTPUT"
+            git diff --no-renames --name-only HEAD^1 HEAD | tee /dev/stderr | node scripts/cli-mutation.ts scope >> "$GITHUB_OUTPUT"
           else
             node scripts/cli-mutation.ts scope --all >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+      # What else this change can reach (scripts/ci-changes.sh). The native
+      # builds and the app jobs `needs` this job and skip when the diff cannot
+      # touch them; a push to main or a manual run sets both, so main always
+      # runs everything. A skipped job reports as skipped, which a required
+      # check treats as passing.
+      - id: changes
+        run: |
+          scripts/ci-changes.sh --self-test
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            git diff --no-renames --name-only HEAD^1 HEAD | scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
+          else
+            printf 'app=true\nandroid=true\nios=true\n' >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
 
@@ -111,7 +141,7 @@ jobs:
     uses: ./.github/workflows/mutation-gate.yml
     with:
       gate: src
-      shards: 4
+      shards: 6
 
   mutation-scripts:
     name: mutation (scripts)
@@ -165,12 +195,17 @@ jobs:
 
   expo-prebuild:
     name: expo prebuild (config plugin)
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.app == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      # corepack before setup-node: its yarn cache needs the pinned Yarn.
+      - run: corepack enable
       - uses: actions/setup-node@v7
         with:
           node-version: '22.18'
+          cache: yarn
       - run: corepack enable
       - run: yarn install --immutable
       # Spec §13: the plugin's edits survive `expo prebuild --clean`, and a
@@ -178,15 +213,22 @@ jobs:
       # no build yet.
       - run: ./scripts/check-expo-prebuild.sh
 
+  # One job, all seven minors at once (scripts/ci-each-version.sh): each
+  # minor is 20 to 40 s of work, which a runner of its own turned into a
+  # check, a queue wait (median 7 min on a busy day) and a yarn-less
+  # start-up apiece.
   compat:
-    name: rn compat (${{ matrix.react-native }})
+    name: rn compat
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.app == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        react-native: ['0.81', '0.82', '0.83', '0.84', '0.85', '0.86', '0.87']
+    timeout-minutes: 20
+    env:
+      # The supported minors. scripts/__tests__/single-source.test.ts reads
+      # this list and compares it to the declared support matrix.
+      RN_COMPAT_MINORS: '0.81 0.82 0.83 0.84 0.85 0.86 0.87'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '22.18'
@@ -194,7 +236,9 @@ jobs:
       # the surface that is actually ours. The example app cannot stand in for
       # this: its android/ and ios/ projects come from one version's template,
       # and swapping the npm dependency does not swap the project.
-      - run: ./scripts/check-rn-compat.sh ${{ matrix.react-native }}
+      - run: |
+          # shellcheck disable=SC2086 # the list is meant to word-split
+          ./scripts/ci-each-version.sh 4 ./scripts/check-rn-compat.sh -- $RN_COMPAT_MINORS
 
   # The packed tarballs installed into a fresh `react-native init` app, as a
   # customer gets them from npm (scripts/check-pack-install.sh). Inside the
@@ -205,40 +249,57 @@ jobs:
   # Typecheck on every supported minor; Gradle configuration on the floor
   # and the latest.
   pack-install:
-    name: pack install (${{ matrix.react-native }}${{ matrix.android && ', android' || '' }})
+    name: pack install (${{ matrix.react-native }}${{ needs.mutation-scope.outputs.android == 'true' && ', android' || '' }})
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.app == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        react-native: ['0.81', '0.82', '0.83', '0.84', '0.85', '0.86', '0.87']
-        include:
-          - react-native: '0.81'
-            android: true
-          - react-native: '0.87'
-            android: true
+        react-native: ['0.81', '0.87']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '22.18'
-      - uses: actions/setup-java@v5
-        if: matrix.android
+      - uses: actions/setup-java@v6
+        if: needs.mutation-scope.outputs.android == 'true'
         with:
           distribution: temurin
           java-version: 17
-      - run: ./scripts/check-pack-install.sh ${{ matrix.react-native }} --typecheck ${{ matrix.android && '--android' || '' }}
+      # The Gradle configuration is native input: a change that cannot reach a
+      # native build (scripts/ci-changes.sh) keeps the typecheck and skips it.
+      - run: ./scripts/check-pack-install.sh ${{ matrix.react-native }} --typecheck ${{ needs.mutation-scope.outputs.android == 'true' && '--android' || '' }}
+
+  # The minors between the floor and the latest: typecheck only, side by side
+  # in one job (they were five jobs of under a minute each).
+  pack-install-mid:
+    name: pack install (0.82-0.86)
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+      - run: ./scripts/ci-each-version.sh 3 ./scripts/check-pack-install.sh --typecheck -- 0.82 0.83 0.84 0.85 0.86
 
   # The iOS half: `pod install` evaluates both podspecs from the tarballs and
   # vendors the SDK (BLK-17).
   pack-install-ios:
     name: pack install (${{ matrix.react-native }}, ios)
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.ios == 'true'
     runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
         react-native: ['0.81', '0.87']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '22.18'
@@ -246,9 +307,11 @@ jobs:
 
   android:
     name: android
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Fails fast, before spending a single minute on setup or a Gradle
       # download: native-versions.json can pin a SNAPSHOT built from a
       # private clone (Task 3.P1), which only exists in one developer's
@@ -263,13 +326,18 @@ jobs:
             echo "::error title=Local SNAPSHOT pin::native-versions.json pins Android ${sdk}, built from a private clone; CI cannot resolve it. Expected red until the pin flips to the released version."
             exit 1
           fi
+      - run: corepack enable
       - uses: actions/setup-node@v7
         with:
           node-version: '22.18'
-      - uses: actions/setup-java@v5
+          cache: yarn
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
+      # Gradle's dependency and wrapper caches (~/.gradle). Runs on main write
+      # it; pull requests only read, so a PR cannot poison it.
+      - uses: gradle/actions/setup-gradle@v6
       - run: corepack enable
       - run: yarn install --immutable
       - run: yarn workspace bugsee-example-bare credentials
@@ -289,9 +357,11 @@ jobs:
 
   ios-unit:
     name: ios unit (BugseeRNSupport)
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.ios == 'true'
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The only ObjC tests in the repo, and they used to run nowhere. They
       # cover the marshalling helpers and the main-thread hop -- removing the
       # hop is otherwise undetectable, since the device e2e passes without it.
@@ -316,12 +386,17 @@ jobs:
 
   ios-e2e:
     name: ios e2e (simulator)
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.app == 'true'
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      # corepack before setup-node: its yarn cache needs the pinned Yarn.
+      - run: corepack enable
       - uses: actions/setup-node@v7
         with:
           node-version: '22.18'
+          cache: yarn
       - run: corepack enable
       - run: yarn install --immutable
 
@@ -355,6 +430,14 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      # CocoaPods' download cache (RN's prebuilt tarballs, Hermes, the SDK
+      # pods): content-addressed, so a stale entry cannot change what installs.
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-${{ runner.os }}-${{ hashFiles('examples/bare/ios/Podfile.lock') }}
+          restore-keys: cocoapods-${{ runner.os }}-
 
       - name: Install pods
         working-directory: examples/bare/ios
@@ -453,6 +536,8 @@ jobs:
 
   ios:
     name: ios (${{ matrix.delivery }})
+    needs: mutation-scope
+    if: needs.mutation-scope.outputs.ios == 'true'
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -463,13 +548,25 @@ jobs:
         # disproved — so there is no older SPM leg to run.
         delivery: [cocoapods, spm]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      # corepack before setup-node: its yarn cache needs the pinned Yarn.
+      - run: corepack enable
       - uses: actions/setup-node@v7
         with:
           node-version: '22.18'
+          cache: yarn
       - run: corepack enable
       - run: yarn install --immutable
       - run: yarn workspace bugsee-example-bare credentials
+
+      # CocoaPods' download cache (RN's prebuilt tarballs, Hermes, the SDK
+      # pods): content-addressed, so a stale entry cannot change what installs.
+      - uses: actions/cache@v6
+        if: matrix.delivery == 'cocoapods'
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-${{ runner.os }}-${{ hashFiles('examples/bare/ios/Podfile.lock') }}
+          restore-keys: cocoapods-${{ runner.os }}-
 
       - name: Install pods
         if: matrix.delivery == 'cocoapods'

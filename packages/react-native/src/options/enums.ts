@@ -55,6 +55,54 @@ export const IssueSeverity = {
 export type IssueSeverity = (typeof IssueSeverity)[keyof typeof IssueSeverity];
 
 /**
+ * How the iOS crash reporter intercepts crashes. iOS only: Android has no Mach
+ * exceptions, and tvOS runs every value as BSD.
+ *
+ * - `BSD`: BSD signal handlers.
+ * - `Mach`: a Mach exception handler, plus a BSD signal handler for SIGABRT.
+ *   Other signals raised by software (`raise()`, `kill()`) are not reported.
+ * - `MachAndBSD`: both, so hardware faults and signals raised by software are
+ *   reported. The SDK default.
+ *
+ * Checked against the iOS header through `ios-enums.json`: the Android-sourced
+ * fixture has no such enum.
+ */
+export const CrashHandlerType = {
+  BSD: 1,
+  Mach: 2,
+  MachAndBSD: 3,
+} as const;
+export type CrashHandlerType = (typeof CrashHandlerType)[keyof typeof CrashHandlerType];
+
+/**
+ * How deep Android's leak detector looks. Android only, and honoured only when
+ * the app depends on `com.bugsee:bugsee-android-leak`.
+ *
+ * Unlike the others these cross the bridge as the Android enum's constant
+ * NAME: the SDK's `Map` launch path resolves a string against `name()`, and the
+ * module has no numeric value to send.
+ */
+export const MemoryLeakMode = {
+  Fast: 'FAST',
+  DeepDebugOnly: 'DEEP_DEBUG_ONLY',
+  DeepEverywhere: 'DEEP_EVERYWHERE',
+} as const;
+export type MemoryLeakMode = (typeof MemoryLeakMode)[keyof typeof MemoryLeakMode];
+
+/**
+ * Appearance of the report dialog. iOS only. These are the `BugseeStyle`
+ * values in declaration order; checked against the header through
+ * `ios-enums.json`.
+ */
+export const ReportingUIStyle = {
+  Light: 0,
+  Dusk: 1,
+  BasedOnStatusBar: 2,
+  System: 3,
+} as const;
+export type ReportingUIStyle = (typeof ReportingUIStyle)[keyof typeof ReportingUIStyle];
+
+/**
  * SDK enum members this package deliberately does not expose, with the value
  * they carry natively.
  *

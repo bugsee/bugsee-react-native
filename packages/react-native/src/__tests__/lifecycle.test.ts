@@ -5,6 +5,7 @@ jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('../exceptions/handlers', () => ({
   installExceptionHandlers: jest.fn(),
   setExceptionCaptureEnabled: jest.fn(),
+  setCrashDetectionOptedOut: jest.fn(),
 }));
 jest.mock('../console/capture', () => ({
   installConsoleCapture: jest.fn(),
@@ -14,9 +15,11 @@ import Bugsee, { Status } from '../index';
 import { native } from '../__mocks__/native';
 import {
   installExceptionHandlers,
+  setCrashDetectionOptedOut,
   setExceptionCaptureEnabled,
 } from '../exceptions/handlers';
 import { installConsoleCapture } from '../console/capture';
+import { createDefaultLaunchOptions } from '../options/createDefaultLaunchOptions';
 
 jest.mock('../NativeBugsee', () => require('../__mocks__/native').nativeMock);
 
@@ -24,7 +27,47 @@ beforeEach(() => {
   native.reset();
   jest.mocked(installExceptionHandlers).mockClear();
   jest.mocked(setExceptionCaptureEnabled).mockClear();
+  jest.mocked(setCrashDetectionOptedOut).mockClear();
   jest.mocked(installConsoleCapture).mockClear();
+});
+
+describe('launch and relaunch take the options object as is', () => {
+  const configured = () => {
+    const options = createDefaultLaunchOptions('ios');
+    options.setCustomOption('com.bugsee.option.capture.logs', false);
+    options.setCustomOption('com.bugsee.option.detect.crash', false);
+    return options;
+  };
+  const payload = { 'com.bugsee.option.capture.logs': false, 'com.bugsee.option.detect.crash': false };
+
+  it('serialises an options object for the native launch', async () => {
+    await Bugsee.launch('tok', configured());
+    expect(native.launch).toHaveBeenCalledWith('tok', payload);
+  });
+
+  it('sends the same payload for the plain map', async () => {
+    await Bugsee.launch('tok', payload);
+    expect(native.launch).toHaveBeenCalledWith('tok', payload);
+  });
+
+  it('reads the exception and console options from the serialised payload', async () => {
+    await Bugsee.launch('tok', configured());
+    expect(setExceptionCaptureEnabled).toHaveBeenLastCalledWith(false);
+    expect(installConsoleCapture).toHaveBeenCalledWith(payload);
+  });
+
+  it('never hands the native side the object itself', async () => {
+    await Bugsee.launch('tok', configured());
+    const sent = native.launch.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(Object.getPrototypeOf(sent)).toBe(Object.prototype);
+  });
+
+  it('does the same for relaunch', async () => {
+    await Bugsee.relaunch(configured());
+    expect(native.relaunch).toHaveBeenCalledWith(payload);
+    await Bugsee.relaunch(payload);
+    expect(native.relaunch).toHaveBeenLastCalledWith(payload);
+  });
 });
 
 describe('launch', () => {
@@ -212,6 +255,33 @@ describe('attach', () => {
     expect(setExceptionCaptureEnabled).toHaveBeenCalledTimes(1);
     expect(setExceptionCaptureEnabled).toHaveBeenCalledWith(false);
     expect(installConsoleCapture).not.toHaveBeenCalled();
+    // The hold is not the user's opt-out: ErrorBoundary must keep reporting.
+    expect(setCrashDetectionOptedOut).not.toHaveBeenCalled();
+  });
+
+  it('records the detect.crash opt-out separately from the capture hold', async () => {
+    native.getLaunchOptions.mockResolvedValue({ 'com.bugsee.option.detect.crash': false });
+    await Bugsee.attach();
+    expect(setCrashDetectionOptedOut).toHaveBeenLastCalledWith(true);
+  });
+
+  // An auto-launched session registered only type and version natively, at
+  // process start; the context is knowable in JS alone.
+  it('registers the full wrapper identity, as launch does', async () => {
+    await Bugsee.attach();
+    expect(native.setWrapperInfo).toHaveBeenCalledTimes(1);
+    const identity = native.setWrapperInfo.mock.calls[0]?.[0];
+    expect(identity).toEqual(
+      expect.objectContaining({ type: expect.any(String), version: expect.any(String), context: expect.any(Object) }),
+    );
+    await Bugsee.launch('tok');
+    expect(native.setWrapperInfo.mock.calls[1]?.[0]).toEqual(identity);
+  });
+
+  it('registers the wrapper before it reads the launch options, so a failed read still attributes', async () => {
+    native.getLaunchOptions.mockRejectedValue(new Error('options unavailable'));
+    await expect(Bugsee.attach()).rejects.toThrow(/options unavailable/);
+    expect(native.setWrapperInfo).toHaveBeenCalledTimes(1);
   });
 
   it('installs console capture from the launch options it just read', async () => {

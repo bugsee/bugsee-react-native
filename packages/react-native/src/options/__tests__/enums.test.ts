@@ -1,8 +1,12 @@
 import fixture from '../option-enums.json';
+import iosFixture from '../ios-enums.json';
 import {
+  CrashHandlerType,
   FrameRate,
   IssueSeverity,
   LogLevel,
+  MemoryLeakMode,
+  ReportingUIStyle,
   VideoMode,
   VideoQuality,
   WITHHELD_FROM_JS,
@@ -100,5 +104,37 @@ describe('the values that diverge from ordinals', () => {
     Object.values(VideoQuality).forEach((value, ordinal) => {
       expect(value).toBe(ordinal);
     });
+  });
+});
+
+describe('CrashHandlerType matches the iOS SDK', () => {
+  // iOS only, so it is checked against BugseeCrashHandlerType from the iOS
+  // header (ios-enums.json) rather than the Android-sourced fixture above.
+  it('has the members and values of BugseeCrashHandlerType', () => {
+    const ios = (iosFixture as Record<string, Members>).CrashHandlerType ?? {};
+    const bare = Object.fromEntries(
+      Object.entries(ios).map(([member, value]) => [member.replace(/^BugseeCrashHandlerType/, ''), value])
+    );
+    expect(CrashHandlerType).toEqual(bare);
+  });
+});
+
+describe('ReportingUIStyle matches the iOS SDK', () => {
+  it('has the members and values of BugseeStyle', () => {
+    const ios = (iosFixture as Record<string, Members>).ReportingUIStyle ?? {};
+    const bare = Object.fromEntries(
+      Object.entries(ios).map(([member, value]) => [member.replace(/^BugseeStyle/, ''), value])
+    );
+    expect(ReportingUIStyle).toEqual(bare);
+  });
+});
+
+describe('MemoryLeakMode', () => {
+  // Android's `MemoryLeakMode` (bugsee-android-leak) is a string-valued enum
+  // whose constants the Map launch path resolves BY NAME, so the wire value is
+  // the Java constant name. The extractor reads numeric enums only; pinned
+  // here against Android 7.4.2's `FAST`, `DEEP_DEBUG_ONLY`, `DEEP_EVERYWHERE`.
+  it('sends the Java constant names', () => {
+    expect(Object.values(MemoryLeakMode)).toEqual(['FAST', 'DEEP_DEBUG_ONLY', 'DEEP_EVERYWHERE']);
   });
 });

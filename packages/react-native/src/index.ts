@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import { Platform } from 'react-native';
 import NativeBugsee from './NativeBugsee';
 import { PACKAGE_VERSION } from './version';
 import { wrap } from './viewtree/anchor';
@@ -20,13 +21,19 @@ import { installConsoleCapture } from './console/capture';
 import { setLogFilter as installLogFilter } from './logs/filter';
 import type { LogFilter } from './logs/filter';
 import { addBreadcrumb as recordBreadcrumb } from './breadcrumbs/add';
-import { setBreadcrumbFilter as installBreadcrumbFilter } from './breadcrumbs/filter';
+import {
+  setBreadcrumbFilter as installBreadcrumbFilter,
+  setBreadcrumbUrlScrubber as installBreadcrumbUrlScrubber,
+} from './breadcrumbs/filter';
+import type { BreadcrumbUrlScrubber } from './breadcrumbs/url-scrub';
 import type { Breadcrumb, BreadcrumbFilter } from './breadcrumbs/types';
 import { setNetworkFilter as installNetworkFilter } from './network/filter';
 import type { NetworkFilter } from './network/filter';
 import { addNetworkEvent as recordNetworkEvent } from './network/add';
 import type { AddedNetworkEvent } from './network/add';
 import { type IssueSeverity, LogLevel } from './options/enums';
+import { BugseeLaunchOptions } from './options/BugseeLaunchOptions';
+import { warnUnknownOptions } from './options/unknownKeys';
 import { labelsArgument, severityArgument } from './report/fields';
 import {
   assertEventOrTraceName,
@@ -49,6 +56,7 @@ import { encodeExceptionOptions } from './exceptions/options';
 import type { ExceptionOptions } from './exceptions/options';
 import {
   installExceptionHandlers,
+  setCrashDetectionOptedOut,
   setExceptionCaptureEnabled,
 } from './exceptions/handlers';
 import {
@@ -70,7 +78,9 @@ import type { ReportAppearance } from './appearance/report';
 const DETECT_CRASH_OPTION = 'com.bugsee.option.detect.crash';
 
 function applyExceptionCaptureFromOptions(options: LaunchOptions): void {
-  setExceptionCaptureEnabled(options[DETECT_CRASH_OPTION] !== false);
+  const enabled = options[DETECT_CRASH_OPTION] !== false;
+  setExceptionCaptureEnabled(enabled);
+  setCrashDetectionOptedOut(!enabled);
 }
 
 export { Status } from './status';
@@ -104,11 +114,36 @@ function toAttributeError(error: unknown): unknown {
 
 export type LaunchOptions = Record<string, unknown>;
 
+/**
+ * What `launch` and `relaunch` take: the options object (`createDefaultLaunchOptions()` and its
+ * accessors), or the plain `com.bugsee.option.*` map it serialises to. Both are the same payload.
+ */
+export type LaunchOptionsInput = BugseeLaunchOptions | LaunchOptions;
+
+/**
+ * The native payload for either form. An options object is serialised here, once, so callers never have to.
+ *
+ * Also warns about keys the running platform's SDK would silently drop. Both SDKs ignore an unknown key
+ * without any error, so a misspelt or 6.x-style name (`ShakeToReport`) otherwise leaves the setting
+ * unapplied with nothing to say so. The launch itself is unchanged.
+ */
+function nativeOptionsOf(options: LaunchOptionsInput): LaunchOptions {
+  const native =
+    options instanceof BugseeLaunchOptions
+      ? BugseeLaunchOptions.serialize(options)
+      : options;
+  if (Platform.OS === 'ios' || Platform.OS === 'android') {
+    warnUnknownOptions(Platform.OS, native);
+  }
+  return native;
+}
+
 class Bugsee {
   /**
-   * Starts the SDK. Resolves to whether the native side actually launched —
-   * it can decline (already running, token rejected) without that being an
-   * error the caller should throw on.
+   * Starts the SDK. `options` is the options object from `createDefaultLaunchOptions()` as is, or
+   * the plain option map; there is no serialise step to call. Resolves to whether the native side
+   * launched. It can decline (token rejected) without that being an error the caller should
+   * throw on. When the SDK is already running it resolves `true` and new native SDK options are ignored.
    *
    * Installs the global JS exception handlers (ErrorUtils and unhandled
    * promise rejections). On Hermes, the last caller of
@@ -120,25 +155,26 @@ class Bugsee {
    * does not install the patch. A later call does not wrap the functions
    * again; it does re-read `com.bugsee.option.capture.logs`.
    */
-  async launch(token: string, options: LaunchOptions = {}): Promise<boolean> {
+  async launch(token: string, options: LaunchOptionsInput = {}): Promise<boolean> {
     assertUsableToken(token);
     // A filtered `log` line still waiting on its filter belongs to the session before this call.
     endLogSession();
+    const nativeOptions = nativeOptionsOf(options);
     // Registered before launching, not after: the SDK reads the wrapper while
     // composing a report's environment, and a crash during start-up would
     // otherwise produce a report that does not say what wrapper it came from.
     this.registerWrapper();
     installExceptionHandlers();
-    applyExceptionCaptureFromOptions(options);
-    const launched = await NativeBugsee.launch(token, options);
-    installConsoleCapture(options);
+    applyExceptionCaptureFromOptions(nativeOptions);
+    const launched = await NativeBugsee.launch(token, nativeOptions);
+    installConsoleCapture(nativeOptions);
     return launched;
   }
 
   /**
    * Tells the SDK what wrapper it is running under.
    *
-   * Idempotent and cheap, so `launch` and `relaunch` can both call it; the
+   * Idempotent and cheap, so `launch`, `relaunch` and `attach` can all call it; the
    * SDK replaces whatever was registered.
    */
   private registerWrapper(): void {
@@ -153,13 +189,14 @@ class Bugsee {
    * Installs the console patch after the native call resolves, same as
    * {@link launch}. A second install does not wrap again.
    */
-  async relaunch(options: LaunchOptions = {}): Promise<boolean> {
+  async relaunch(options: LaunchOptionsInput = {}): Promise<boolean> {
     endLogSession();
+    const nativeOptions = nativeOptionsOf(options);
     this.registerWrapper();
     installExceptionHandlers();
-    applyExceptionCaptureFromOptions(options);
-    const relaunched = await NativeBugsee.relaunch(options);
-    installConsoleCapture(options);
+    applyExceptionCaptureFromOptions(nativeOptions);
+    const relaunched = await NativeBugsee.relaunch(nativeOptions);
+    installConsoleCapture(nativeOptions);
     return relaunched;
   }
 
@@ -278,7 +315,13 @@ class Bugsee {
     });
   }
 
-  /** Stops the current session. */
+  /**
+   * Stops the current session. A blackout in force ends with it, on both
+   * platforms: it lasts until {@link endBlackout} or `stop()`. A
+   * {@link startBlackout} made before `launch()` is held until launch, and
+   * `stop()` on an SDK that was never launched does not cancel it. What
+   * `relaunch()` does to a blackout is platform-defined and unspecified.
+   */
   async stop(): Promise<boolean> {
     endLogSession();
     return NativeBugsee.stop();
@@ -441,11 +484,22 @@ class Bugsee {
    * stays omitted: setting that key to `null` leaves it out of the reply.
    * `null` and `undefined` drop the event. The native SDK invokes the
    * filter; JS answers on a later turn, and a callback that throws,
-   * rejects, or never settles drops the event.
+   * rejects, or does not settle within 9 s drops the event.
    *
-   * A JS filter replaces the iOS built-in sanitizer. Android runs the
-   * default sanitizer before the callback when
-   * `com.bugsee.option.capture.network.default-sanitizer` is on.
+   * On Android this package runs the built-in sanitizer on each event
+   * before the callback, when
+   * `com.bugsee.option.capture.network.default-sanitizer` is on. On iOS the
+   * callback replaces the built-in sanitizer, so raw events reach it and
+   * what it does not remove is recorded. The built-in rules also differ by
+   * platform.
+   *
+   * This filter sees network events only. It is not applied to URLs in HTTP
+   * breadcrumbs (when breadcrumb capture is on) or `http.client` performance
+   * spans (on by default), and path segments in the `http_url` attribute of
+   * `detect.http-errors` reports (off by default) are not passed through it.
+   * Clean breadcrumb URLs with {@link setBreadcrumbUrlScrubber}, redact the
+   * rest of a breadcrumb with {@link setBreadcrumbFilter}, or turn the
+   * capture off. See "Network privacy" in the package README.
    */
   setNetworkFilter(callback?: NetworkFilter | null): void {
     installNetworkFilter(callback);
@@ -478,10 +532,11 @@ class Bugsee {
    * replacement string. `null` or `undefined` drops the line. For a line the
    * SDK captured, the native SDK invokes the filter; the callback runs on a
    * later turn, and this method does not wait for it. A callback that
-   * throws, rejects, or does not settle drops the line; it is not passed
-   * through. Android's SDK drops it once its own timeout passes. iOS has no
-   * timeout of its own: a line whose callback never settles stays unrecorded. A {@link log} line with
-   * `requiresFiltering` is filtered in JS, inside that call.
+   * throws, rejects, or does not settle within 9 s drops the line, and a late
+   * answer is ignored (iOS: the bridge drops at 9 s; Android: the bridge stops
+   * waiting at 9 s and the SDK drops at 10 s). It is not passed through. A
+   * {@link log} line with `requiresFiltering` is filtered in JS, inside that
+   * call, which waits 10 s.
    *
    * The callback must not call {@link log} with `requiresFiltering`. Such a
    * line is dropped only while the callback runs, before it returns. Logged
@@ -517,12 +572,13 @@ class Bugsee {
    * `undefined`, drops the crumb. A key the snapshot omitted stays omitted.
    * `data: null` clears data. `timestamp` is read-only and is not sent back.
    *
-   * The callback runs on a later turn. This method does not wait for it, and
-   * it does not add a timeout. A callback that throws, rejects, or never
-   * settles drops the crumb. The original is not passed through. A crumb
-   * already passed to `addBreadcrumb` is still offered to the callback that
-   * was installed for it when this is cleared, or replaced with another
-   * function, on that same turn.
+   * The callback runs on a later turn. This method does not wait for it. A
+   * callback that throws, rejects, or does not settle within 9 s drops the
+   * crumb, and a late answer is ignored. On both platforms the bridge
+   * supplies that deadline: neither SDK has one. The original is not passed
+   * through. A crumb already passed to `addBreadcrumb` is still offered to
+   * the callback that was installed for it when this is cleared, or replaced
+   * with another function, on that same turn.
    *
    * Capture stays off until launch options set `captureBreadcrumbs: true`,
    * on Android and on iOS. While it is off, `addBreadcrumb` records nothing
@@ -530,6 +586,33 @@ class Bugsee {
    */
   setBreadcrumbFilter(callback?: BreadcrumbFilter | null): void {
     installBreadcrumbFilter(callback);
+  }
+
+  /**
+   * Cleans the URL of HTTP breadcrumbs before {@link setBreadcrumbFilter}'s
+   * callback sees the crumb. Off by default.
+   *
+   * `true` drops `user:password@`, the query string and the fragment and
+   * keeps the scheme, host, port and path. A function is a custom scrubber:
+   * it maps the URL to the URL to record, and a throw or a non-string result
+   * drops the crumb. `false`, `null` or `undefined` turns it off.
+   *
+   * It applies to crumbs whose `type` is `http` and whose `data.url` is a
+   * string: the SDK's own HTTP crumbs (when `captureBreadcrumbs` is on) and
+   * an `http` crumb passed to {@link addBreadcrumb}. This is the only way to
+   * clean those URLs in the wrapper: {@link setNetworkFilter} does not see
+   * them. It does not cover `http.client` performance spans or the
+   * `http_url` attribute of `detect.http-errors` reports.
+   *
+   * Cost: with it off, nothing changes. With it on, native asks JS about
+   * every breadcrumb (not only `http`), the same round trip an installed
+   * breadcrumb filter costs, with the same 9 s deadline and fail-closed
+   * rules. Call it on every launch of the JS runtime, as
+   * {@link setBreadcrumbFilter}: after a reload, native drops crumbs until it
+   * is called again. See "Network privacy" in the package README.
+   */
+  setBreadcrumbUrlScrubber(scrubber?: boolean | BreadcrumbUrlScrubber | null): void {
+    installBreadcrumbUrlScrubber(scrubber);
   }
 
   /**
@@ -682,6 +765,11 @@ class Bugsee {
    * from `com.bugsee.app-token` manifest metadata. Deliberately makes no
    * native launch call; doing so would start a second session.
    *
+   * Registers the full wrapper identity first, as `launch` and `relaunch`
+   * do: the native side registered only the type and version at process
+   * start, so without this every report of an auto-launched session lacks
+   * the context (React Native version, JS engine, dev build).
+   *
    * Reads `com.bugsee.option.detect.crash` from the native launch options and
    * applies it before the global handlers are installed (R7). Capture is held
    * off during that read: the default is on, and the read yields, so a render
@@ -691,6 +779,7 @@ class Bugsee {
    * handlers; a rejected read does not install it either.
    */
   async attach(): Promise<void> {
+    this.registerWrapper();
     endLogSession();
     setExceptionCaptureEnabled(false);
     const options = await this.getLaunchOptions();
@@ -750,7 +839,7 @@ class Bugsee {
    * on iOS, 5 s on Android). iOS surfaces it at the next launch.
    */
   logUnhandledException(error: unknown): Promise<void> {
-    if (!markReported(error)) {
+    if (!markReported(error, 'unhandled')) {
       return Promise.resolve();
     }
     const extras =
@@ -832,17 +921,36 @@ class Bugsee {
   }
 
   /**
-   * Deletes collected data stored on the device.
+   * Deletes collected data stored on the device. The SDK must be stopped
+   * first: while launched, both platforms refuse (by design) and this
+   * resolves `false`. The promise resolves with the SDK's own outcome, however
+   * long the deletion takes. On iOS, if the SDK reports nothing for 60 s (with either
+   * flag value), it rejects with code `E_DELETE_TIMEOUT`:
+   * the outcome is unknown and the deletion may still finish.
    *
-   * `includingIntermediate` crosses unchanged. Both SDKs delete the rolling
-   * capture data whatever it is, and keep finished bundles:
-   * - `false`: deletes the capture data, keeps finished bundles.
-   * - `true`: also deletes intermediate data (snapshots, exported reports).
-   * The SDK must be stopped for the deletion to succeed. While launched, both
-   * platforms refuse it and this resolves `false`.
+   * - `includingIntermediate`: `false` deletes the rolling capture data and
+   *   keeps finished reports; `true` also deletes the data set aside for
+   *   reports not yet bundled (report snapshots on both platforms; on Android
+   *   also exported reports).
+   * - `includingFinishedReports` (default `false`): also deletes the finished
+   *   reports waiting for upload, which are otherwise still uploaded after
+   *   the data is deleted (use it when a user withdraws consent).
+   *
+   * Platform difference with `includingFinishedReports: true`: iOS calls the
+   * SDK's delete-everything form, which also deletes crashes not yet reported
+   * and the learned performance baselines, and cancels pending uploads
+   * (`includingIntermediate` is then moot). Android's 3-argument SDK method
+   * deletes the finished report bundles only; it does not touch crashes not
+   * yet reported. TODO: possible SDK follow-up to align the two.
    */
-  deleteCollectedDataOnDevice(includingIntermediate: boolean): Promise<boolean> {
-    return NativeBugsee.deleteCollectedDataOnDevice(includingIntermediate);
+  deleteCollectedDataOnDevice(
+    includingIntermediate: boolean,
+    includingFinishedReports: boolean = false,
+  ): Promise<boolean> {
+    return NativeBugsee.deleteCollectedDataOnDevice(
+      includingIntermediate,
+      includingFinishedReports,
+    );
   }
 }
 
@@ -910,6 +1018,7 @@ export { IOSLaunchOptions } from './options/IOSLaunchOptions';
 export { createDefaultLaunchOptions } from './options/createDefaultLaunchOptions';
 export { endpointFor } from './options/endpoint';
 export {
+  CrashHandlerType,
   FrameRate,
   IssueSeverity,
   LogLevel,
@@ -950,6 +1059,8 @@ export type {
   BreadcrumbLevel,
   BreadcrumbSnapshot,
 } from './breadcrumbs/types';
+export type { BreadcrumbUrlScrubber } from './breadcrumbs/url-scrub';
+export { defaultBreadcrumbUrlScrubber } from './breadcrumbs/url-scrub';
 
 export type { ExceptionOptions } from './exceptions/options';
 export { SpanStatus } from './apm/types';

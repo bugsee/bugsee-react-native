@@ -2,6 +2,11 @@
 // Not `@import Bugsee;`: this header is included from ObjC++, where C++ modules
 // are off on both delivery paths and a module import is a hard error.
 #import <Bugsee/Bugsee.h>
+// 7.0 GA moves the wrapper contract to the Bugsee.SPI submodule (BugseeSPI.h);
+// the 7.0 betas declare it in Bugsee.h.
+#if __has_include(<Bugsee/BugseeSPI.h>)
+#import <Bugsee/BugseeSPI.h>
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -32,13 +37,14 @@ typedef void (^BGSRNReportOutcomeLog)(NSString *line);
 /// one flag per handle, flipped under the registry lock; the completion itself
 /// always runs OUTSIDE the lock, because it re-enters the SDK.
 ///
-/// Unlike Android, a recovered report (dispatched off the main thread) DOES
-/// reach JS, with the shorter recovery deadline: see `BGSRNReportDeadlines.h`.
+/// Unlike Android, a recovered report DOES reach JS, with the shorter
+/// recovery deadline: see `BGSRNReportDeadlines.h`.
 ///
 /// Nothing here hops to the main queue, and nothing may. On the live path the
-/// SDK calls in on main via `dispatch_async`, but it does not wait there for
-/// the completion: that completion is a thread-agnostic run-once that hops to
-/// a private queue, so main is never blocked on it. The rule holds anyway --
+/// SDK calls in on main via `dispatch_async` (up to iOS SDK 7.1.0; later on
+/// its serial handler queue), but it does not wait there for the completion:
+/// that completion is a thread-agnostic run-once that hops to a private
+/// queue, so main is never blocked on it. The rule holds anyway --
 /// there is no need to hop, and an op that did would queue behind whatever UI
 /// work is already on main, eating into the handle's deadline for nothing.
 ///
@@ -76,11 +82,12 @@ typedef void (^BGSRNReportOutcomeLog)(NSString *line);
 - (void)detach:(id)sink;
 
 /// The wrapper's `onBeforeReportCreated:`/`onAfterReportCreated:`. The caller
-/// passes `NSThread.isMainThread` as `onMain`, which selects the deadline.
+/// passes `BGSRNReportCompletionAwaited` as `completionAwaited`, which selects
+/// the deadline.
 - (void)dispatchPhase:(BGSRNReportPhase)phase
                report:(id<BGSReportContract>)report
         isTerminating:(BOOL)isTerminating
-         onMainThread:(BOOL)onMain
+    completionAwaited:(BOOL)completionAwaited
            completion:(nullable BGSCallback)completion;
 
 /// @return YES only for the call that ran the SDK completion.

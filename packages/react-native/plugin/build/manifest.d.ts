@@ -10,6 +10,26 @@ export interface AutoLaunchInput {
  */
 export declare function manifestAutoLaunchToken(input: AutoLaunchInput): string | null;
 /**
+ * The Android SDK's auto-launch token. The customer may have written it, so a
+ * later prebuild removes it only when `APP_TOKEN_MARKER` says this plugin
+ * wrote that exact value.
+ */
+export declare const APP_TOKEN_META_DATA = "com.bugsee.app-token";
+export declare const APP_TOKEN_MARKER = "com.bugsee.reactnative.app-token";
+export interface AppTokenMetaDataInput {
+    /** What `manifestAutoLaunchToken` returned. */
+    readonly token: string | null;
+    /** The value of a meta-data item already in the manifest, by name. */
+    readonly existing: (name: string) => string | undefined;
+}
+/**
+ * The meta-data edits for auto-launch. An entry this plugin wrote earlier is
+ * removed first, so a later prebuild with `autoLaunch` off (or no usable
+ * token) leaves none behind. Entries from plugin versions that wrote no
+ * marker are not recognised and stay until a clean prebuild.
+ */
+export declare function appTokenMetaData(input: AppTokenMetaDataInput): Omit<EndpointMetaDataEdit, 'warning'>;
+/**
  * The wrapper's own meta-data: the `endpoint` option, which the native module
  * applies when `launch()` or `relaunch()` is given no endpoint
  * (BugseeModule.java, `PluginEndpoint`). The name is the wrapper's, so a
@@ -46,3 +66,20 @@ export declare const SDK_ENDPOINT_KEPT: string;
  * endpoint behind, and one with a new value replaces the old one.
  */
 export declare function endpointMetaData(input: EndpointMetaDataInput): EndpointMetaDataEdit;
+/**
+ * The wrapper's own meta-data for the startup filter hold: a comma list of
+ * the filters the Android native module installs, fail closed, in its init
+ * provider, before the SDK can launch. See `ReactNativeWrapperInitProvider`.
+ * The name is the wrapper's, so a value found under it is this plugin's and is
+ * replaced or removed freely.
+ */
+export declare const RN_HOLD_FILTERS_META_DATA = "com.bugsee.reactnative.hold-filters";
+export declare const HOLDABLE_FILTERS: readonly ["network", "log", "breadcrumb"];
+export type HoldableFilter = (typeof HOLDABLE_FILTERS)[number];
+export declare const HOLD_FILTERS_NOT_VALID: string;
+/**
+ * The `holdFilters` option as the meta-data value, or null when none is
+ * written (unset, `false` or an empty list). `true` holds all three. Anything
+ * else is refused, so a typo cannot silently leave a filter open.
+ */
+export declare function holdFiltersValue(option: unknown): string | null;

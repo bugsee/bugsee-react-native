@@ -33,6 +33,7 @@ import com.facebook.react.bridge.WritableArray;
 import com.facebook.react.bridge.UiThreadUtil;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.module.annotations.ReactModule;
+import com.facebook.react.modules.network.OkHttpClientProvider;
 
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -77,8 +78,8 @@ public class BugseeModule extends NativeBugseeSpec
     /** Production adapter: the SDK's handled / unhandled entry points. */
     private static final ExceptionBridge.Sdk PROD_EXCEPTION_SDK = new ExceptionBridge.Sdk() {
         @Override
-        public void logException(final Throwable t, @Nullable final Map<String, Object> options) {
-            Bugsee.logException(t, options);
+        public void logException(final Throwable t, @Nullable final String domain) {
+            Bugsee.logException(t, domain, 0);
         }
 
         @Override
@@ -144,10 +145,7 @@ public class BugseeModule extends NativeBugseeSpec
         ReportHandlerBridge.shared().attach(this);
         DataRequestBridge.shared().attach(dataRequestSink, originTracker::currentOrigin);
         NetworkFilterBridge.shared().attach(this);
-        LogFilterBridge.shared().attach(this);
-        // The echo drop is installed even when the app never calls setLogFilter.
-        // setEnabled(false) is that pass-through; it does not remove the filter.
-        LogFilterBridge.shared().setEnabled(false);
+        LogFilterBridge.shared().attachModule(this);
         BreadcrumbFilterBridge.shared().attach(this);
     }
 
@@ -182,9 +180,10 @@ public class BugseeModule extends NativeBugseeSpec
         // unanswered one is not recorded; a reply into this module after it
         // is gone has nowhere to land.
         BreadcrumbFilterBridge.shared().detach(this);
-        // The next runtime cannot know these handles. Drop them without
-        // finishing: a reload must not close a transaction the SDK still has.
-        spanHandles.releaseAll();
+        // The next runtime cannot know these handles, so nothing would ever
+        // finish them and the SDK would keep the transactions open. Cancel
+        // what is still open, then drop the handles.
+        spanHandles.cancelOpenAndReleaseAll();
         SecureRectanglePulls.shared().clearRefresher(pullRefresher);
         originTracker.dispose();
         // This runtime's Modal surfaces cannot be cleared by its JS any more.
@@ -223,15 +222,17 @@ public class BugseeModule extends NativeBugseeSpec
             promise.reject("E_TOKEN", "Bugsee.launch requires a non-empty app token");
             return;
         }
+        NetworkCaptureProbe.warnOnceIfNotInstrumented(OkHttpClientProvider::createClient);
         // The Application, not the React context: the SDK registers activity
         // lifecycle callbacks on it and outlives any single React instance.
         Bugsee.launch(
                 getReactApplicationContext().getApplicationContext(),
                 token,
                 withConfiguredEndpoint(toOptions(options)),
-                // The SDK reports whether it actually started. Declining — it
-                // is already running, or the token was rejected — is a normal
-                // outcome, so it resolves false rather than rejecting.
+                // The SDK reports whether it started. Declining (the token was
+                // rejected) is a normal outcome, so it resolves false rather
+                // than rejecting. When the SDK is already running it reports
+                // success and ignores the new options, so this resolves true.
                 launched -> {
                     // launch can replace the log filter. Put the pass-through
                     // (or the user filter, if one is already on) back.
@@ -658,7 +659,7 @@ public class BugseeModule extends NativeBugseeSpec
      */
     @Override
     public boolean setNetworkFilterEnabled(final boolean enabled) {
-        NetworkFilterBridge.shared().setEnabled(enabled);
+        NetworkFilterBridge.shared().setEnabled(enabled, this);
         return true;
     }
 
@@ -858,7 +859,7 @@ public class BugseeModule extends NativeBugseeSpec
      */
     @Override
     public boolean setLogFilterEnabled(final boolean enabled) {
-        LogFilterBridge.shared().setEnabled(enabled);
+        LogFilterBridge.shared().setEnabled(enabled, this);
         return true;
     }
 
@@ -895,7 +896,7 @@ public class BugseeModule extends NativeBugseeSpec
      */
     @Override
     public boolean setBreadcrumbFilterEnabled(final boolean enabled) {
-        BreadcrumbFilterBridge.shared().setEnabled(enabled);
+        BreadcrumbFilterBridge.shared().setEnabled(enabled, this);
         return true;
     }
 
@@ -1485,8 +1486,14 @@ public class BugseeModule extends NativeBugseeSpec
                 result.putString(entry.getKey(), (String) value);
             } else if (value instanceof Enum) {
                 // Enums go back as the number they arrived as -- their
-                // internal value, which is what both platforms speak.
-                result.putDouble(entry.getKey(), BugseeOptionEnums.wireValue(value));
+                // internal value, which is what both platforms speak -- or, for
+                // an enum with no number (MemoryLeakMode), as its constant name.
+                final Object wire = BugseeOptionEnums.wireFor((Enum<?>) value);
+                if (wire instanceof Double) {
+                    result.putDouble(entry.getKey(), (Double) wire);
+                } else {
+                    result.putString(entry.getKey(), (String) wire);
+                }
             }
             // Anything else has no JS representation; omitted rather than
             // stringified, which would read as a value the app could set back.
@@ -1622,7 +1629,7 @@ public class BugseeModule extends NativeBugseeSpec
         if (span == null) {
             return noSpan();
         }
-        return snapshot(spanHandles.retain(span, new LiveSpan(span)), span);
+        return snapshot(spanHandles.retain(span, new LiveSpan(span), false), span);
     }
 
     @Override
@@ -1694,17 +1701,24 @@ public class BugseeModule extends NativeBugseeSpec
     }
 
     @Override
-    public WritableArray spanFinish(final String handle, final double status, final boolean statusSet) {
+    public WritableMap spanFinish(final String handle, final double status, final boolean statusSet) {
+        final WritableMap result = Arguments.createMap();
         final WritableArray released = Arguments.createArray();
         final SpanStatus parsed = statusSet ? SpanHandles.status((int) status) : null;
         if (statusSet && parsed == null) {
             Log.w(TAG, "span finish status is outside 0..5");
-            return released;
+            result.putArray("released", released);
+            return result;
         }
-        for (final String id : spanHandles.finish(handle, parsed)) {
-            released.pushString(id);
+        for (final SpanHandles.Released item : spanHandles.finish(handle, parsed)) {
+            final WritableMap entry = Arguments.createMap();
+            entry.putString("handle", item.handle);
+            entry.putInt("status", item.status);
+            released.pushMap(entry);
         }
-        return released;
+        // Last: putArray hands the array over, and a later push would be refused.
+        result.putArray("released", released);
+        return result;
     }
 
     @Nullable
@@ -1810,10 +1824,12 @@ public class BugseeModule extends NativeBugseeSpec
     @Override
     public void deleteCollectedDataOnDevice(
             final boolean includingIntermediate,
+            final boolean includingFinishedReports,
             final Promise promise
     ) {
         Bugsee.deleteCollectedDataOnDevice(
                 includingIntermediate,
+                includingFinishedReports,
                 success -> promise.resolve(Boolean.TRUE.equals(success))
         );
     }
@@ -1867,6 +1883,13 @@ public class BugseeModule extends NativeBugseeSpec
         @Override
         public boolean isFinished() {
             return span.isFinished();
+        }
+
+        @Override
+        public int statusOrdinal() {
+            final SpanStatus status = span.getStatus();
+            // The SDK holding nothing is not OK: report Unknown, like a no-op span.
+            return (status == null ? SpanStatus.UNKNOWN : status).ordinal();
         }
     }
 }

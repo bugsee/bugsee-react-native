@@ -8,7 +8,7 @@ import type { ExpoConfig } from '@expo/config-types';
 
 import withBugsee, { APP_GRADLE_NOT_GROOVY, gradleNotGroovy, platformToken } from '../index';
 import { ENDPOINT_HAS_VERSION, ENDPOINT_NOT_VALID } from '../endpoint';
-import { SDK_ENDPOINT_KEPT } from '../manifest';
+import { HOLD_FILTERS_NOT_VALID, SDK_ENDPOINT_KEPT, holdFiltersValue } from '../manifest';
 import type { BugseePluginProps } from '../index';
 import { CANNOT_EDIT } from '../gradle';
 import type * as NativeVersions from '../native-versions';
@@ -263,6 +263,86 @@ describe('withBugsee through the Expo mod compiler', () => {
     expect(read('manifest')).toContain(`android:value="${ANDROID_TOKEN}"`);
   });
 
+  describe('holdFiltersValue', () => {
+    it.each([
+      [undefined, null],
+      [null, null],
+      [false, null],
+      [[], null],
+      [true, 'network,log,breadcrumb'],
+      [['log'], 'log'],
+      [['breadcrumb', 'log', 'log'], 'log,breadcrumb'],
+      [['network', 'log', 'breadcrumb'], 'network,log,breadcrumb'],
+    ])('%j is %j', (option, expected) => {
+      expect(holdFiltersValue(option)).toBe(expected);
+    });
+
+    it.each([['network'], [0], [1], [{}], [['Log']], [['network', 'x']], [[null]], [''], [[['log']]]])(
+      'refuses %j',
+      (option) => {
+        expect(() => holdFiltersValue(option)).toThrow(HOLD_FILTERS_NOT_VALID);
+      },
+    );
+  });
+
+  describe('holdFilters', () => {
+    const HOLD_META = 'android:name="com.bugsee.reactnative.hold-filters"';
+
+    it('writes nothing when it is unset, false or empty', async () => {
+      for (const holdFilters of [undefined, false, []] as const) {
+        await prebuild({ appToken: ANDROID_TOKEN, holdFilters });
+        expect(read('manifest')).not.toContain('hold-filters');
+      }
+    });
+
+    it('holds all three for true, and the named ones in a fixed order for a list', async () => {
+      await prebuild({ appToken: ANDROID_TOKEN, holdFilters: true });
+      expect(read('manifest')).toContain(`<meta-data ${HOLD_META} android:value="network,log,breadcrumb"/>`);
+      await prebuild({ appToken: ANDROID_TOKEN, holdFilters: ['breadcrumb', 'network', 'network'] });
+      expect(read('manifest')).toContain(`<meta-data ${HOLD_META} android:value="network,breadcrumb"/>`);
+      expect(read('manifest').split(HOLD_META)).toHaveLength(2);
+    });
+
+    it('is written without autoLaunch, and removed again byte for byte', async () => {
+      await prebuild({ appToken: ANDROID_TOKEN });
+      const without = snapshot(projectRoot);
+      await prebuild({ appToken: ANDROID_TOKEN, holdFilters: ['log'] });
+      expect(read('manifest')).toContain(`${HOLD_META} android:value="log"`);
+      expect(read('manifest')).not.toContain('com.bugsee.app-token');
+      await prebuild({ appToken: ANDROID_TOKEN });
+      expect(snapshot(projectRoot)).toEqual(without);
+    });
+
+    it.each([[['logs']], ['network'], [1], [[1]]])('fails the prebuild for %j', async (holdFilters) => {
+      await expect(prebuild({ holdFilters } as unknown as BugseePluginProps)).rejects.toThrow(HOLD_FILTERS_NOT_VALID);
+    });
+  });
+
+  it('removes the manifest token a later prebuild no longer writes', async () => {
+    await prebuild({ appToken: ANDROID_TOKEN, autoLaunch: true });
+    expect(read('manifest')).toContain('android:name="com.bugsee.app-token"');
+    await prebuild({ appToken: ANDROID_TOKEN });
+    expect(read('manifest')).not.toContain('com.bugsee.app-token');
+    expect(read('manifest')).not.toContain('com.bugsee.reactnative.app-token');
+  });
+
+  it('writes the manifest token once however often autoLaunch runs, and drops it for a placeholder', async () => {
+    await prebuild({ appToken: ANDROID_TOKEN, autoLaunch: true }, ['android']);
+    await prebuild({ appToken: ANDROID_TOKEN, autoLaunch: true }, ['android']);
+    expect(read('manifest').split('android:name="com.bugsee.app-token"')).toHaveLength(2);
+    expect(read('manifest').split('android:name="com.bugsee.reactnative.app-token"')).toHaveLength(2);
+    await prebuild({ appToken: PLACEHOLDER, autoLaunch: true }, ['android']);
+    expect(read('manifest')).not.toContain('com.bugsee.app-token');
+  });
+
+  it('never removes a manifest token the app wrote itself', async () => {
+    const path = join(projectRoot, FILES.manifest);
+    const own = '<meta-data android:name="com.bugsee.app-token" android:value="own-token"/>';
+    writeFileSync(path, readFileSync(path, 'utf8').replace(/(<application\b[^>]*>)/, (open: string) => `${open}\n    ${own}`));
+    await prebuild({ appToken: ANDROID_TOKEN }, ['android']);
+    expect(read('manifest')).toContain('android:value="own-token"');
+  });
+
   it('honours a gradlePluginVersion override and rewrites it on the next run', async () => {
     await prebuild({ gradlePluginVersion: '9.9.9' });
     expect(read('root')).toContain("id 'com.bugsee.android.gradle' version '9.9.9' apply false");
@@ -293,6 +373,25 @@ describe('withBugsee through the Expo mod compiler', () => {
     await expect(prebuild({}, ['android'])).rejects.toThrow(APP_GRADLE_NOT_GROOVY);
     expect(APP_GRADLE_NOT_GROOVY).toContain('bugsee-sourcemaps.gradle');
     expect(APP_GRADLE_NOT_GROOVY.startsWith(`${CANNOT_EDIT} android/app/build.gradle:`)).toBe(true);
+  });
+
+  it('names editGradleFiles in the Kotlin refusals, and that option lets a Kotlin project prebuild', async () => {
+    for (const message of [APP_GRADLE_NOT_GROOVY, gradleNotGroovy('android/build.gradle')]) {
+      expect(message).toContain('set "editGradleFiles": false in the @bugsee/react-native plugin options and run expo prebuild again');
+    }
+    const android = join(projectRoot, 'android');
+    for (const [dir, name] of [
+      [android, 'settings.gradle'],
+      [android, 'build.gradle'],
+      [join(android, 'app'), 'build.gradle'],
+    ] as const) {
+      renameSync(join(dir, name), join(dir, `${name}.kts`));
+    }
+    await prebuild({ appToken: ANDROID_TOKEN, editGradleFiles: false }, ['android']);
+    expect(readFileSync(join(android, 'bugsee.properties'), 'utf8')).toContain(`app_token=${ANDROID_TOKEN}`);
+    for (const file of ['settings.gradle.kts', 'build.gradle.kts', 'app/build.gradle.kts']) {
+      expect(readFileSync(join(android, file), 'utf8')).not.toContain('bugsee');
+    }
   });
 
   it('refuses a Kotlin settings or root file at prebuild', async () => {
@@ -395,11 +494,12 @@ describe('withBugsee through the Expo mod compiler', () => {
       expect(read('manifest')).toContain(`<meta-data ${SDK_META} android:value="${OTHER_ENDPOINT}"/>`);
       expect(read('manifest').split(SDK_META)).toHaveLength(2);
       await prebuild({ appToken: ANDROID_TOKEN, endpoint: ENDPOINT });
-      // The token meta-data autoLaunch wrote stays, as it always has; every endpoint item is back as before.
+      // Every item autoLaunch wrote, the token included, is back as before.
       const back = snapshot(projectRoot);
       expect(back[FILES.manifest]).not.toContain(SDK_META);
       expect(back[FILES.manifest]).not.toContain(MARKER_META);
-      expect({ ...back, [FILES.manifest]: '' }).toEqual({ ...noAuto, [FILES.manifest]: '' });
+      expect(back[FILES.manifest]).not.toContain('com.bugsee.app-token');
+      expect(back).toEqual(noAuto);
     });
 
     it('never touches an SDK endpoint the app wrote itself', async () => {

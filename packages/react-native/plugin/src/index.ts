@@ -28,7 +28,14 @@ import {
   ensureMavenCentral,
   ensureSymbolUploads,
 } from './gradle';
-import { endpointMetaData, manifestAutoLaunchToken } from './manifest';
+import {
+  RN_HOLD_FILTERS_META_DATA,
+  appTokenMetaData,
+  endpointMetaData,
+  holdFiltersValue,
+  manifestAutoLaunchToken,
+} from './manifest';
+import type { HoldableFilter } from './manifest';
 import { loadNativeVersions } from './native-versions';
 import { insertSymbolicatePrebuilt, removeSymbolicatePrebuilt } from './podfile';
 import { bugseePropertiesText } from './properties';
@@ -84,6 +91,18 @@ export interface BugseePluginProps {
    * versions wrote. JS source-map hooks stay either way.
    */
   nativeCrashReporting?: boolean;
+  /**
+   * Defaults on. `false` stops the plugin editing android/settings.gradle,
+   * android/build.gradle and android/app/build.gradle at all, so a project
+   * whose Gradle files are Kotlin DSL (`.gradle.kts`), which the plugin
+   * refuses, can still prebuild. You then make those edits by hand (package
+   * README, "Android source maps"). Edits an earlier prebuild already made
+   * stay as they are, and later option changes (`uploadSymbols`,
+   * `nativeCrashReporting`, `gradlePluginVersion`) no longer reach these
+   * files; change them by hand too. Everything else the plugin does
+   * (bugsee.properties, gradle.properties, the manifest, iOS) is unchanged.
+   */
+  editGradleFiles?: boolean;
   /** Defaults to native-versions.json `android.gradlePlugin`. */
   gradlePluginVersion?: string;
   /** Defaults off. Writes `com.bugsee.app-token` manifest meta-data. */
@@ -104,6 +123,20 @@ export interface BugseePluginProps {
    * one of these again.
    */
   endpoint?: string;
+  /**
+   * Android only; defaults off. Keeps the JS log, network and breadcrumb
+   * filters fail closed from process start. With `autoLaunch` the SDK records
+   * before JavaScript has run, so until `setLogFilter` / `setNetworkFilter` /
+   * `setBreadcrumbFilter` installs the app's filter, everything is recorded
+   * unfiltered. `true` holds all three; a list holds those named. A held
+   * filter drops its events (log lines, network events, breadcrumbs) until JS
+   * calls that `setXFilter`, with a function (filtering) or `null` (no filter,
+   * pass-through). An app that never calls one therefore records none of that
+   * kind, so only list the filters the app installs. Meant for `autoLaunch`:
+   * not verified with a JS `launch()`.
+   * A later prebuild without it removes the meta-data again.
+   */
+  holdFilters?: boolean | readonly HoldableFilter[];
 }
 
 /** The Info.plist key the iOS native module reads `endpoint` from. */
@@ -112,13 +145,15 @@ export const IOS_ENDPOINT_PLIST_KEY = 'BugseeReactNativeEndpoint';
 export const APP_GRADLE_NOT_GROOVY =
   `${CANNOT_EDIT} android/app/build.gradle: it is written in the Kotlin DSL (build.gradle.kts), which ` +
   '@bugsee/react-native does not edit. Apply scripts/bugsee-sourcemaps.gradle and set react.hermesCommand by hand ' +
-  '(see the package README, "Android source maps"), then run expo prebuild again';
+  '(see the package README, "Android source maps"), then set "editGradleFiles": false in the @bugsee/react-native ' +
+  'plugin options and run expo prebuild again';
 
 /** The settings or root Gradle file is Kotlin; the plugin edits Groovy only. */
 export function gradleNotGroovy(file: string): string {
   return (
     `${CANNOT_EDIT} ${file}: it is written in the Kotlin DSL, which @bugsee/react-native does not edit. ` +
-    'Make the Bugsee edits by hand (package README, "Android source maps"), then run expo prebuild again'
+    'Make the Bugsee edits by hand (package README, "Android source maps"), then set "editGradleFiles": false in the ' +
+    '@bugsee/react-native plugin options and run expo prebuild again'
   );
 }
 
@@ -187,8 +222,10 @@ const withBugsee: ConfigPlugin<BugseePluginProps> = (config, props) => {
   const iosToken = platformToken(options.appToken, 'ios');
   const uploadSourcemaps = options.uploadSourcemaps !== false;
   const uploadSymbols = options.uploadSymbols !== false;
+  const editGradleFiles = options.editGradleFiles !== false;
   const symbolicateReactNative = options.symbolicateReactNativeFrameworks === true;
   const endpoint = pluginEndpoint(options.endpoint);
+  const holdFilters = holdFiltersValue(options.holdFilters);
   const versions = loadNativeVersions(__dirname);
   const edits: GradleEdits = {
     gradlePluginVersion: options.gradlePluginVersion ?? versions.gradlePlugin,
@@ -196,20 +233,22 @@ const withBugsee: ConfigPlugin<BugseePluginProps> = (config, props) => {
     uploadSymbols,
   };
 
-  config = withSettingsGradle(config, (cfg) => {
-    cfg.modResults.contents = editSettingsGradle(cfg.modResults);
-    return cfg;
-  });
+  if (editGradleFiles) {
+    config = withSettingsGradle(config, (cfg) => {
+      cfg.modResults.contents = editSettingsGradle(cfg.modResults);
+      return cfg;
+    });
 
-  config = withProjectBuildGradle(config, (cfg) => {
-    cfg.modResults.contents = editProjectBuildGradle(cfg.modResults, edits);
-    return cfg;
-  });
+    config = withProjectBuildGradle(config, (cfg) => {
+      cfg.modResults.contents = editProjectBuildGradle(cfg.modResults, edits);
+      return cfg;
+    });
 
-  config = withAppBuildGradle(config, (cfg) => {
-    cfg.modResults.contents = editAppBuildGradle(cfg.modResults, edits);
-    return cfg;
-  });
+    config = withAppBuildGradle(config, (cfg) => {
+      cfg.modResults.contents = editAppBuildGradle(cfg.modResults, edits);
+      return cfg;
+    });
+  }
 
   config = withGradleProperties(config, (cfg) => {
     cfg.modResults = applyUploadSourcemapsProperty(cfg.modResults, uploadSourcemaps);
@@ -221,7 +260,9 @@ const withBugsee: ConfigPlugin<BugseePluginProps> = (config, props) => {
     async (cfg) => {
       // Dangerous mods run first: a Gradle file the plugin cannot edit is
       // refused here, before any file is written.
-      await refuseUnlessEditable(cfg.modRequest.projectRoot, edits);
+      if (editGradleFiles) {
+        await refuseUnlessEditable(cfg.modRequest.projectRoot, edits);
+      }
       await writeFile(
         join(cfg.modRequest.platformProjectRoot, 'bugsee.properties'),
         bugseePropertiesText({
@@ -241,24 +282,24 @@ const withBugsee: ConfigPlugin<BugseePluginProps> = (config, props) => {
       autoLaunchToken: token,
       existing: (name) => AndroidConfig.Manifest.getMainApplicationMetaDataValue(cfg.modResults, name) ?? undefined,
     });
+    const tokenEdit = appTokenMetaData({
+      token,
+      existing: (name) => AndroidConfig.Manifest.getMainApplicationMetaDataValue(cfg.modResults, name) ?? undefined,
+    });
     const mainApplication = AndroidConfig.Manifest.getMainApplicationOrThrow(cfg.modResults);
-    for (const name of edit.remove) {
+    for (const name of [...tokenEdit.remove, ...edit.remove]) {
       AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(mainApplication, name);
     }
-    for (const [name, value] of Object.entries(edit.set)) {
+    for (const [name, value] of Object.entries({ ...edit.set, ...tokenEdit.set })) {
       AndroidConfig.Manifest.addMetaDataItemToMainApplication(mainApplication, name, value);
     }
     if (edit.warning) {
       console.warn(edit.warning);
     }
-    if (!token) {
-      return cfg;
+    AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(mainApplication, RN_HOLD_FILTERS_META_DATA);
+    if (holdFilters !== null) {
+      AndroidConfig.Manifest.addMetaDataItemToMainApplication(mainApplication, RN_HOLD_FILTERS_META_DATA, holdFilters);
     }
-    AndroidConfig.Manifest.addMetaDataItemToMainApplication(
-      mainApplication,
-      'com.bugsee.app-token',
-      token,
-    );
     return cfg;
   });
 
@@ -346,4 +387,4 @@ export function listSchemes(iosRoot: string): string[] {
   return schemes;
 }
 
-export default createRunOncePlugin(withBugsee, '@bugsee/react-native', '0.0.0');
+export default createRunOncePlugin(withBugsee, '@bugsee/react-native', '7.0.0-beta6');

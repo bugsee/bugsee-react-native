@@ -17,24 +17,35 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * The app's breadcrumb filter, as a round trip into JS.
  *
  * <p>Registered with {@link Bugsee#setBreadcrumbFilter}. {@link #filter}
  * returns without waiting. The crumb the SDK lends is a pooled entry
- * ({@code BugseeCaptureDataProviderBreadcrumb} borrows from a pool of 40),
- * but unlike {@code BugseeCaptureDataProviderLog} that pool is not recycled
- * on a 10 second filter timeout. An unanswered filter is not recorded, and
- * the entry stays the one this bridge was given, so a late reply still
- * writes it. There is no deadline here: a timer that then passed the
- * original crumb, or that called the callback with {@code null} while the
- * SDK was still waiting, would either leak the crumb or drop one the SDK
- * is prepared to record. 7.3.0's breadcrumb provider class has no
- * {@code 10000} timeout constant.
+ * ({@code BugseeCaptureDataProviderBreadcrumb} borrows from a pool of 40).
+ * Unlike {@code BugseeCaptureDataProviderLog} and the network provider, the
+ * SDK has no filter timeout and never recycles that entry: an unanswered
+ * crumb is not recorded and its entry is held for the session, and so is a
+ * crumb that is answered {@code null} (SDK 7.4.2 {@code doLogBreadcrumb}
+ * returns without recycling). That is SDK-side and not something this
+ * bridge can undo.
+ *
+ * <p>What this bridge owns is its own pending request. It forgets one that
+ * JS has not answered by {@link #DEADLINE_MS} and passes {@code null} to the
+ * SDK, which discards the crumb, failing closed. (The log and network bridges
+ * use the same 9 s, but only stop waiting then, without calling the callback:
+ * their SDK providers drop at 10 s themselves.) A timer that passed the
+ * original crumb would leak exactly what the filter exists to redact. A
+ * reply after the deadline finds nothing pending and is a no-op.
  *
  * <p>A missing sink, a snapshot that cannot be serialised, a failed emit,
  * a {@code null} reply, or a reply that does not stick passes {@code null}
@@ -56,18 +67,41 @@ final class BreadcrumbFilterBridge {
         );
     }
 
+    /** Cancels a pending request's deadline. */
+    interface Cancellable {
+        void cancel();
+    }
+
+    /** Arms a request's deadline. Injectable so tests control time. */
+    interface Scheduler {
+        @NonNull
+        Cancellable schedule(@NonNull Runnable task, long delayMs);
+    }
+
+    /**
+     * How long JS gets to answer one crumb before it is dropped. The SDK has
+     * no deadline of its own for this filter; this is the same number the
+     * log and network bridges forget at.
+     */
+    static final long DEADLINE_MS = 9_000L;
+
     private static final class Pending {
         @NonNull final String id;
         @NonNull final Breadcrumb crumb;
         @NonNull final Callback1<Breadcrumb> callback;
         @NonNull final Sink owner;
+        /** {@code System.nanoTime()}-style instant after which a reply is refused. */
+        final long expiresAtNanos;
+        @Nullable volatile Cancellable deadline;
 
         Pending(
                 @NonNull final String id,
                 @NonNull final Breadcrumb crumb,
                 @NonNull final Callback1<Breadcrumb> callback,
-                @NonNull final Sink owner
+                @NonNull final Sink owner,
+                final long expiresAtNanos
         ) {
+            this.expiresAtNanos = expiresAtNanos;
             this.id = id;
             this.crumb = crumb;
             this.callback = callback;
@@ -75,7 +109,7 @@ final class BreadcrumbFilterBridge {
         }
     }
 
-    private static final BreadcrumbFilterBridge SHARED = new BreadcrumbFilterBridge();
+    private static final BreadcrumbFilterBridge SHARED = new BreadcrumbFilterBridge(new DaemonScheduler(), System::nanoTime, Bugsee::setBreadcrumbFilter);
 
     @NonNull
     static BreadcrumbFilterBridge shared() {
@@ -86,6 +120,16 @@ final class BreadcrumbFilterBridge {
     private final ConcurrentHashMap<String, Pending> pending = new ConcurrentHashMap<>();
     private final AtomicLong ids = new AtomicLong();
     private final AtomicBoolean installed = new AtomicBoolean();
+
+    /**
+     * The module whose JS has installed its filter with
+     * {@code setEnabled(true)}, or null. Compared to the attached sink by
+     * identity, so a stale module cannot arm the new one. A reload attaches a new module whose JS has
+     * not subscribed yet, while this bridge (and the SDK's filter) outlive
+     * the old runtime. Until JS arms it again, a request would be emitted to
+     * nobody, so it is dropped at once instead: fail closed, no wait.
+     */
+    private final AtomicReference<Sink> armedFor = new AtomicReference<>();
     private final Object sdkLock = new Object();
     /**
      * The id of the manual {@code addBreadcrumb} on this thread. Set only
@@ -94,8 +138,74 @@ final class BreadcrumbFilterBridge {
      */
     private final ThreadLocal<String> manualAddId = new ThreadLocal<>();
 
-    /** Tests construct their own. Production uses {@link #shared()}. */
-    BreadcrumbFilterBridge() {
+    private final Scheduler scheduler;
+    private final LongSupplier nanoClock;
+
+    /** Tests pass a scheduler they fire themselves. Production uses {@link #shared()}. */
+    BreadcrumbFilterBridge(@NonNull final Scheduler scheduler) {
+        this(scheduler, System::nanoTime);
+    }
+
+    /** Tests also pass a clock, to pass the deadline without the timer having run. */
+    BreadcrumbFilterBridge(@NonNull final Scheduler scheduler, @NonNull final LongSupplier nanoClock) {
+        this(scheduler, nanoClock, installed -> { });
+    }
+
+    /** As above, and the call that installs (or, with null, removes) the SDK's filter. */
+    BreadcrumbFilterBridge(
+            @NonNull final Scheduler scheduler,
+            @NonNull final LongSupplier nanoClock,
+            @NonNull final Consumer<EventFilter<Breadcrumb>> installer
+    ) {
+        this.scheduler = scheduler;
+        this.nanoClock = nanoClock;
+        this.installer = installer;
+    }
+
+    private final Consumer<EventFilter<Breadcrumb>> installer;
+
+    /** True from {@link #holdUntilJs} until JS first calls {@link #setEnabled}. For the watchdog only. */
+    private final AtomicBoolean held = new AtomicBoolean();
+
+    /** Whether the startup hold is still waiting for JS to call {@code setBreadcrumbFilter}. */
+    boolean isHeld() {
+        return held.get();
+    }
+
+    /**
+     * Installs the filter with the SDK. A throw (the SDK not ready that early)
+     * leaves {@code installed} false, so a later {@code setEnabled(true)}
+     * installs it instead of believing it already is, and is rethrown for the
+     * caller to log.
+     */
+    private void install() {
+        if (installed.compareAndSet(false, true)) {
+            boolean ok = false;
+            try {
+                installer.accept(filter);
+                ok = true;
+            } finally {
+                if (!ok) {
+                    installed.set(false);
+                }
+            }
+        }
+    }
+
+    /**
+     * Installs the filter before JS has asked for it, so a manifest
+     * auto-launch does not record breadcrumbs unfiltered until
+     * {@code setBreadcrumbFilter} runs (see {@link StartupHold}). With no module
+     * attached yet the filter drops everything, and so does one whose JS has
+     * not armed it (the armed gate), so nothing waits on a reply that cannot
+     * come. {@code setEnabled(false)}, which {@code setBreadcrumbFilter(null)} sends, removes
+     * it again. A second call, or one after {@code setEnabled(true)}, is a no-op.
+     */
+    void holdUntilJs() {
+        withSdkLock(() -> {
+            install();
+            held.set(true);
+        });
     }
 
     private final EventFilter<Breadcrumb> filter = new EventFilter<Breadcrumb>() {
@@ -114,7 +224,31 @@ final class BreadcrumbFilterBridge {
     };
 
     void attach(@NonNull final Sink next) {
-        sink.set(next);
+        // Disarm before the sink is visible: a request in the gap must not
+        // reach a runtime that has not subscribed yet. See armedFor.
+        withSdkLock(() -> {
+            armedFor.set(null);
+            sink.set(next);
+        });
+    }
+
+    /**
+     * The module {@code caller}'s JS now answers requests. Ignored unless
+     * {@code caller} is still the attached module: a stale module's late
+     * enable must not arm the new runtime, which has not subscribed.
+     */
+    void arm(@NonNull final Sink caller) {
+        if (sink.get() == caller) {
+            armedFor.set(caller);
+        }
+    }
+
+    /** Arms for whichever module is attached. For tests, which have no module identity of their own. */
+    void arm() {
+        final Sink current = sink.get();
+        if (current != null) {
+            armedFor.set(current);
+        }
     }
 
     /**
@@ -124,7 +258,10 @@ final class BreadcrumbFilterBridge {
      * callback is run with {@code null}, which discards the crumb.
      */
     void detach(@NonNull final Sink current) {
-        sink.compareAndSet(current, null);
+        withSdkLock(() -> {
+            sink.compareAndSet(current, null);
+            armedFor.compareAndSet(current, null);
+        });
         final List<Pending> owned = new ArrayList<>();
         for (final Pending item : pending.values()) {
             if (item.owner == current && pending.remove(item.id, item)) {
@@ -132,6 +269,7 @@ final class BreadcrumbFilterBridge {
             }
         }
         for (final Pending item : owned) {
+            cancel(item.deadline);
             drop(item.callback);
         }
     }
@@ -152,15 +290,26 @@ final class BreadcrumbFilterBridge {
 
     /** Installs the filter, or removes it. A second {@code true} is a no-op. */
     void setEnabled(final boolean enabled) {
+        setEnabled(enabled, sink.get());
+    }
+
+    /** As above, on behalf of module {@code caller}; only the attached module can arm. */
+    void setEnabled(final boolean enabled, final Sink caller) {
         withSdkLock(() -> {
+            if (sink.get() != caller) {
+                // A superseded module must neither arm nor disable the process-wide filter.
+                return;
+            }
+            held.set(false);
             if (enabled) {
-                if (installed.compareAndSet(false, true)) {
-                    Bugsee.setBreadcrumbFilter(filter);
+                if (caller != null) {
+                    arm(caller);
                 }
+                install();
                 return;
             }
             if (installed.compareAndSet(true, false)) {
-                Bugsee.setBreadcrumbFilter(null);
+                installer.accept(null);
             }
         });
     }
@@ -175,6 +324,13 @@ final class BreadcrumbFilterBridge {
     void reply(@NonNull final String requestId, @Nullable final String crumbJson) {
         final Pending item = pending.remove(requestId);
         if (item == null) {
+            return;
+        }
+        cancel(item.deadline);
+        // The timer can run late: past the deadline the answer is refused even
+        // if it got here first.
+        if (nanoClock.getAsLong() - item.expiresAtNanos >= 0) {
+            drop(item.callback);
             return;
         }
         try {
@@ -214,7 +370,7 @@ final class BreadcrumbFilterBridge {
             @NonNull final Callback1<Breadcrumb> callback
     ) {
         final Sink current = sink.get();
-        if (current == null) {
+        if (current == null || armedFor.get() != current) {
             drop(callback);
             return;
         }
@@ -226,18 +382,45 @@ final class BreadcrumbFilterBridge {
             return;
         }
         final String id = Long.toString(ids.incrementAndGet());
-        final Pending item = new Pending(id, event, callback, current);
+        final Pending item = new Pending(
+                id, event, callback, current,
+                nanoClock.getAsLong() + TimeUnit.MILLISECONDS.toNanos(DEADLINE_MS));
         pending.put(id, item);
         final String addId = manualAddId.get();
         try {
+            item.deadline = scheduler.schedule(() -> expire(id), DEADLINE_MS);
             current.onBreadcrumbFilterRequest(id, json, addId);
             if (addId != null) {
                 manualAddId.remove();
             }
         } catch (final Throwable e) {
             if (pending.remove(id, item)) {
+                cancel(item.deadline);
                 drop(callback);
             }
+        }
+    }
+
+    /**
+     * JS did not answer in time. Forget the request and drop the crumb. The
+     * SDK never recycles this entry, so a late reply has nothing to write
+     * onto: it finds no pending request and returns.
+     */
+    private void expire(@NonNull final String id) {
+        final Pending item = pending.remove(id);
+        if (item != null) {
+            drop(item.callback);
+        }
+    }
+
+    private static void cancel(@Nullable final Cancellable deadline) {
+        if (deadline == null) {
+            return;
+        }
+        try {
+            deadline.cancel();
+        } catch (final Throwable ignored) {
+            // A timer that cannot be cancelled only finds nothing pending.
         }
     }
 
@@ -438,6 +621,27 @@ final class BreadcrumbFilterBridge {
             callback.run(null);
         } catch (final Throwable ignored) {
             // The SDK already treats a throw from the callback as a drop.
+        }
+    }
+
+    /** One daemon thread, started on first use, for every request's deadline. */
+    private static final class DaemonScheduler implements Scheduler {
+        private final ScheduledThreadPoolExecutor executor;
+
+        DaemonScheduler() {
+            executor = new ScheduledThreadPoolExecutor(1, runnable -> {
+                final Thread thread = new Thread(runnable, "BugseeRN-BreadcrumbFilterDeadline");
+                thread.setDaemon(true);
+                return thread;
+            });
+            executor.setRemoveOnCancelPolicy(true);
+        }
+
+        @Override
+        @NonNull
+        public Cancellable schedule(@NonNull final Runnable task, final long delayMs) {
+            final ScheduledFuture<?> future = executor.schedule(task, delayMs, TimeUnit.MILLISECONDS);
+            return () -> future.cancel(false);
         }
     }
 }

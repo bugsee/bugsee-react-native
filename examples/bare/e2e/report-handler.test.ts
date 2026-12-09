@@ -294,12 +294,10 @@ describeDevice(`report handler on ${TARGET_NAME}`, () => {
       expect(before.deadlineMs).toBe(25_000);
       expect(before.by).toBe('js');
       expect(after.by).toBe('js');
-      if (ON_IOS) {
-        // And on main, not merely given main's deadline.
-        expect(threadOf(run.banner)).toBeDefined();
-        expect(threadOf(before.dispatched)).toBe(threadOf(run.banner));
-        expect(threadOf(after.dispatched)).toBe(threadOf(run.banner));
-      }
+      // On iOS the live path's thread is not asserted: iOS SDK 7.1.0 calls the
+      // handler on main, a later one (bugsee-cocoa#355) on its own handler
+      // queue. The 25 s deadline above is what the wrapper derives from the
+      // path, on either.
       must(
         log.all(new RegExp(`BUGSEE_E2E rh before type=bug id=\\S+ nonce=${nonce}`), run.start)[0],
         'rh before type=bug',
@@ -674,7 +672,7 @@ describeDevice(`report handler on ${TARGET_NAME}`, () => {
 
     // Relaunch, still against the dead endpoint. The handler is registered
     // before launch(), so JS is attached when the SDK recovers the crash --
-    // off main, so with the recovery deadline.
+    // off main, and with the recovery deadline.
     const observe = await startRun('rh-observe');
     const observeNonce = observe.scenario.nonce;
     must(

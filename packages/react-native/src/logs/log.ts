@@ -29,6 +29,12 @@ let insideFilter = false;
  * can drop a line in a session that did not change; it never records one in the
  * wrong session, and bumping only after the native call resolved would let a line
  * logged during that window through.
+ *
+ * Known limit, accepted: the SDK's own `Launching` event reaches JS over the bridge, after the
+ * facade call that caused it. A filtered line logged right after an un-awaited `launch()` or
+ * `relaunch()`, whose filter is still waiting when that event arrives, is dropped although it
+ * belongs to the new session. This only ever loses a line; it never sends one to the wrong
+ * session. Await `launch()` before logging to avoid it.
  */
 let session = 0;
 
