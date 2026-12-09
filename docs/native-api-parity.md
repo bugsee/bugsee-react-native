@@ -1,6 +1,6 @@
 # Native API parity
 
-Every public method of the Android `Bugsee` class (7.4.2) and the iOS `Bugsee` interface (7.0.x) is either exposed
+Every public method of the Android `Bugsee` class (7.7.0) and the iOS `Bugsee` interface (7.2.0) is either exposed
 by `@bugsee/react-native` or deliberately not, with a reason. The mapping is
 [`scripts/sdk-api-map.ts`](../scripts/sdk-api-map.ts); `scripts/sdk-api.json` holds the SDKs' method names, and a test
 fails when either side drifts (a method a new SDK release adds, an entry naming nothing, or a mapping pointing at an RN
