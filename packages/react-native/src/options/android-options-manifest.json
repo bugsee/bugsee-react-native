@@ -1,9 +1,9 @@
 {
   "manifestVersion": 1,
   "sdk": "android",
-  "sdkVersion": "7.6.1",
+  "sdkVersion": "7.7.0",
   "buildConfiguration": "release",
-  "generatedAt": "2026-11-26T18:00:48Z",
+  "generatedAt": "2026-12-08T09:35:37Z",
   "options": [
     {
       "key": "com.bugsee.option.config.duration",
@@ -79,6 +79,13 @@
       "key": "com.bugsee.option.detect.exit.bg_low_memory_as_error",
       "type": "boolean",
       "default": false,
+      "module": "bugsee-android",
+      "hidden": false
+    },
+    {
+      "key": "com.bugsee.option.detect.exit.memory_limit",
+      "type": "boolean",
+      "default": true,
       "module": "bugsee-android",
       "hidden": false
     },
@@ -266,13 +273,6 @@
           "Verbose": 5
         }
       }
-    },
-    {
-      "key": "com.bugsee.option.capture.logs.allsources",
-      "type": "boolean",
-      "default": false,
-      "module": "bugsee-android",
-      "hidden": false
     },
     {
       "key": "com.bugsee.option.capture.screenshot",
@@ -640,6 +640,16 @@
       "hidden": false,
       "deprecated": {
         "since": "7.1.2"
+      }
+    },
+    {
+      "key": "com.bugsee.option.capture.logs.allsources",
+      "type": "boolean",
+      "default": false,
+      "module": "bugsee-android",
+      "hidden": false,
+      "deprecated": {
+        "since": "7.7.0"
       }
     },
     {
