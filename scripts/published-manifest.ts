@@ -486,7 +486,9 @@ export function checkRemovals(input: RemovalCheckInput): string[] {
     const internal = option.hidden === true ? ' (an internal option this package relies on)' : '';
     problems.push(
       `REMOVED OPTION ${option.key}${internal} was in the ${platform} ${previousVersion} manifest and is absent ` +
-        `from ${currentVersion}.${left === undefined ? '' : ` ${left}.`} Remove or deprecate its accessor and re-extract the fixtures, or, if ` +
+        `from ${currentVersion}.${left === undefined ? '' : ` ${left}.`} ` +
+        // A shared accessor's own text already says what to do; deprecating it would break the other platform.
+        `${left?.includes(SHARED_ACCESSOR_MARK) ? 'Do that and re-extract the fixtures' : 'Remove or deprecate its accessor and re-extract the fixtures'}, or, if ` +
         'React Native keeps it as an option of its own, acknowledge it in scripts/sdk-baseline.json with the reason.',
     );
   }
@@ -508,6 +510,8 @@ export function checkRemovals(input: RemovalCheckInput): string[] {
  * platforms, so deprecating it would break the platform that still has the option; it has to be moved to
  * that platform's class, or removed if both SDKs dropped the option.
  */
+const SHARED_ACCESSOR_MARK = 'is shared by both platforms';
+
 export function describeLiveAccessor(
   name: string,
   owner: 'base' | 'android' | 'ios',
@@ -519,7 +523,7 @@ export function describeLiveAccessor(
   const other = platform === 'android' ? 'iOS' : 'Android';
   const own = platform === 'android' ? 'IOSLaunchOptions' : 'AndroidLaunchOptions';
   return (
-    `${name} still writes it, and is shared by both platforms (BugseeLaunchOptions): if only the ${platform} SDK ` +
+    `${name} still writes it, and ${SHARED_ACCESSOR_MARK} (BugseeLaunchOptions): if only the ${platform} SDK ` +
     `dropped the option, move it to ${own}, since ${other} still has it; if both did, remove it`
   );
 }

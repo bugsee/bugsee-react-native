@@ -567,6 +567,14 @@ describe('checkRemovals', () => {
     expect(removal({ current: manifest([option('a'), option('b'), option('c'), option('d')]) })).toEqual([]);
   });
 
+  it('does not tell the reader to deprecate a shared accessor', () => {
+    const live = new Map([['b', describeLiveAccessor('foo', 'base', 'ios')]]);
+    const [problem] = removal({ current: without('b'), live });
+    expect(problem).toContain('move it to AndroidLaunchOptions');
+    expect(problem).not.toContain('Remove or deprecate its accessor');
+    expect(problem).toContain('Do that and re-extract the fixtures');
+  });
+
   it('names an option the current pin no longer has, with both versions', () => {
     const problems = removal({ current: without('b') });
     expect(problems).toHaveLength(1);
