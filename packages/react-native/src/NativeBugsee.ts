@@ -180,12 +180,15 @@ export interface Spec extends TurboModule {
    * Fire-and-forget like `setSecureRectangles` -- the SDK assembles and
    * uploads the report from its own capture buffer in the background, so
    * there is nothing to await. Does nothing before `launch()`.
+   * `optionsJson` is `{videoIncluded?}` text from `encodeReportOptions`, or
+   * `null`; `{"videoIncluded":false}` leaves the video out of this report.
    */
   upload(
     summary: string,
     description: string,
     severity: number,
     labels: string[] | null,
+    optionsJson: string | null,
   ): void;
   /**
    * Shows the bug-report dialog. Null summary and description, severity `0`

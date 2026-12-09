@@ -275,7 +275,7 @@ export const native = {
   removeSecureActivity: jest.fn<void, [string]>(),
   isSecureActivity: jest.fn<Promise<boolean>, [string]>(),
   testCrash: jest.fn<void, []>(),
-  upload: jest.fn<void, [string, string, number, string[] | null]>(),
+  upload: jest.fn<void, [string, string, number, string[] | null, string | null]>(),
   showReportDialog:
     jest.fn<void, [string | null, string | null, number, string[] | null]>(),
   log: jest.fn<void, [string, number, boolean]>(),

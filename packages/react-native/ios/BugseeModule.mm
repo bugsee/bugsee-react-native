@@ -31,6 +31,7 @@
 #import <BugseeRNSupport/BGSRNEventBus.h>
 #import <BugseeRNSupport/BGSRNTokens.h>
 #import <BugseeRNSupport/BGSRNReportHandlerBridge.h>
+#import <BugseeRNSupport/BGSRNReportDeadlines.h>
 #import <BugseeRNSupport/BGSRNReportOps.h>
 #import <BugseeRNSupport/BGSRNGuardedEmit.h>
 #import <BugseeRNSupport/BGSRNValues.h>
@@ -63,6 +64,7 @@
 #import "BGSRNEventBus.h"
 #import "BGSRNTokens.h"
 #import "BGSRNReportHandlerBridge.h"
+#import "BGSRNReportDeadlines.h"
 #import "BGSRNReportOps.h"
 #import "BGSRNGuardedEmit.h"
 #import "BGSRNValues.h"
@@ -188,22 +190,24 @@ static BGSRNReactRootOriginTracker *BGSRNSecureOriginTracker(void);
 /// Through the report handler bridge, for the same reason lifecycle events go
 /// through the bus: this wrapper outlives every JS runtime.
 ///
-/// The thread is the only thing that tells the two paths apart. Live reports
-/// arrive on MAIN, dispatched there with `dispatch_async`; recovered ones
-/// arrive off main (see BGSRNReportDeadlines.h). Both reach JS, with different
-/// deadlines. Nothing on this path may hop to main -- not because the SDK is
-/// blocked on main waiting for us (it isn't: the completion is a
-/// thread-agnostic run-once that hops to the SDK's own private queue, and main
-/// is never held for it), but because there is no need to, and an op that did
-/// would queue behind whatever UI work is already on main, eating into the
-/// handle's deadline for nothing.
+/// `BGSRNReportCompletionAwaited` tells the two paths apart, read here before
+/// anything hops: the SDK's own answer where it has one (bugsee-cocoa#355,
+/// which moved live reports off main), the thread on an SDK without it (up to
+/// 7.1.0 live reports arrive on MAIN, recovered ones off main). See
+/// BGSRNReportDeadlines.h. Both reach JS, with different deadlines. Nothing on
+/// this path may hop to main -- not because the SDK is blocked on main waiting
+/// for us (it isn't: the completion is a thread-agnostic run-once that hops to
+/// the SDK's own private queue, and main is never held for it), but because
+/// there is no need to, and an op that did would queue behind whatever UI work
+/// is already on main (or, during a hang, behind the hang itself), eating into
+/// the handle's deadline for nothing.
 - (void)onBeforeReportCreated:(id<BGSReportContract>)report
                 isTerminating:(BOOL)isTerminating
                    completion:(BGSCallback)completion {
   [BGSRNReportHandlerBridge.shared dispatchPhase:BGSRNReportPhaseBefore
                                           report:report
                                    isTerminating:isTerminating
-                                    onMainThread:NSThread.isMainThread
+                               completionAwaited:BGSRNReportCompletionAwaited([Bugsee class])
                                       completion:completion];
 }
 
@@ -213,7 +217,7 @@ static BGSRNReactRootOriginTracker *BGSRNSecureOriginTracker(void);
   [BGSRNReportHandlerBridge.shared dispatchPhase:BGSRNReportPhaseAfter
                                           report:report
                                    isTerminating:isTerminating
-                                    onMainThread:NSThread.isMainThread
+                               completionAwaited:BGSRNReportCompletionAwaited([Bugsee class])
                                       completion:completion];
 }
 
@@ -1467,7 +1471,7 @@ static NSDictionary *BGSRNResolvedLaunchOptions(NSDictionary *options) {
 }
 
 /// A handled JS exception. `payloadJson` is the Task 7.1a payload, forwarded
-/// verbatim as the reason; `optionsJson` is `{domain?}` or null. Unparseable
+/// verbatim as the reason; `optionsJson` is `{domain?, videoIncluded?}` or null. Unparseable
 /// options are logged and the exception is still sent, without a domain — a
 /// void method has no promise to reject.
 - (void)logException:(NSString *)payloadJson
@@ -1478,6 +1482,8 @@ static NSDictionary *BGSRNResolvedLaunchOptions(NSDictionary *options) {
         [BGSRNExceptions loggingOptionsFromJSON:optionsJson error:&error];
     if (optionsJson != nil && opts == nil) {
       NSLog(@"BugseeRN exception options unparseable: %@", BGSRNErrorMessage(error));
+      // An explicit `videoIncluded: false` survives a bad `domain`.
+      opts = [BGSRNExceptions loggingOptionsOrVideoOnlyFromJSON:optionsJson];
     }
     const NSUInteger bytes = [payloadJson lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     // WORKAROUND for bugsee-cocoa#227: held while the SDK is Launching, which
@@ -1489,11 +1495,11 @@ static NSDictionary *BGSRNResolvedLaunchOptions(NSDictionary *options) {
         return;
       }
       const BugseeStatus status = BGSRNCurrentStatus();
-      // 7.0.0-beta7 has no options object: the domain is an argument.
+      // 7.2.0: the per-call options carry the domain and, when asked, leave
+      // this report's video out.
       [Bugsee logException:BGSRNReactNativeExceptionName
                     reason:payloadJson
-                    domain:opts.domain
-                skipFrames:0
+                   options:[BGSRNExceptions handledExceptionSDKOptions:opts]
                 completion:nil];
       // "sent" only for a call the SDK accepts: it drops one made when it is
       // not Launched (before launch(), or after stop()).
@@ -1548,8 +1554,18 @@ static NSDictionary *BGSRNResolvedLaunchOptions(NSDictionary *options) {
 - (void)upload:(NSString *)summary
     description:(NSString *)description
        severity:(double)severity
-         labels:(NSArray *)labels {
+         labels:(NSArray *)labels
+    optionsJson:(NSString * _Nullable)optionsJson {
   BGSRNRunOnMain(^{
+    // `{videoIncluded?}`: unparseable text is logged and the report is sent
+    // with its video, the SDK default.
+    NSError *optionsError = nil;
+    BGSRNExceptionOptions *opts =
+        [BGSRNExceptions loggingOptionsFromJSON:optionsJson error:&optionsError];
+    if (optionsJson != nil && opts == nil) {
+      NSLog(@"BugseeRN upload options unparseable: %@", BGSRNErrorMessage(optionsError));
+      opts = [BGSRNExceptions loggingOptionsOrVideoOnlyFromJSON:optionsJson];
+    }
     // WORKAROUND for bugsee-cocoa#227: held while the SDK is Launching
     // (BGSRNLaunchHold). Severity is resolved at replay, against the options
     // the launch actually applied.
@@ -1562,7 +1578,8 @@ static NSDictionary *BGSRNResolvedLaunchOptions(NSDictionary *options) {
                     description:description
                        severity:(BugseeSeverityLevel)BGSRNUploadSeverity((NSInteger)severity,
                                                                          [Bugsee getLaunchOptions])
-                         labels:BGSRNStringArray(labels)];
+                         labels:BGSRNStringArray(labels)
+                        options:[BGSRNExceptions uploadSDKOptions:opts]];
       if (run == BGSRNGatedRunReplay) {
         NSLog(@"BugseeRN upload sent");
       }

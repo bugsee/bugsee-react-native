@@ -524,7 +524,7 @@ describeDevice(`launch option effects on ${TARGET_NAME}`, () => {
   // -------------------------------------------------------------------------
   // Android: all sources, FLAG_SECURE, handler timeout
 
-  on(['A'])('[OPT-070] capture.logs.allsources: another process\'s logcat line reaches the report only with the option', async () => {
+  on(['A'])('[OPT-070] capture.logs.allsources: has no effect since 7.7.0 (reported, not asserted)', async () => {
     const has = async (name: string): Promise<{ other: boolean; tags: string[] }> => {
       const key = `${name}--ready`;
       if (!cache.has(key)) {
@@ -550,11 +550,11 @@ describeDevice(`launch option effects on ${TARGET_NAME}`, () => {
     const control = await has('allsources-control');
     const extra = all.tags.filter(tag => !control.tags.includes(tag));
     report('logcat with all sources', { otherProcessLine: { all: all.other, control: control.other }, tagsOnlyWithAllSources: extra, counts: { all: all.tags.length, control: control.tags.length } });
-    // "All possible logging sources (system, radio, etc.)" (Options.java):
-    // more logcat buffers, so tags the default sources never carry. (An app
-    // reads only its own UID's lines, so another process's line is reported,
-    // not required.)
-    expect(extra.length).toBeGreaterThan(0);
+    // Android 7.7.0 deprecated the option: the log reader always runs one
+    // `logcat` over the default buffers, so it neither adds buffers nor tags.
+    // Before 7.7.0 this asserted extra tags with the option on. It is reported
+    // for the record and not asserted, since the tag sets of two runs differ
+    // for reasons unrelated to the option.
   });
 
   on(['A'])('[OPT-071] capture.respect-flag-secure: a FLAG_SECURE window is blacked out by default and recorded when off', async () => {

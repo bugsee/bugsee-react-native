@@ -92,6 +92,7 @@
     "com.bugsee.option.detect.exit.dependency_died",
     "com.bugsee.option.detect.exit.excessive_resource_usage",
     "com.bugsee.option.detect.exit.low_memory",
+    "com.bugsee.option.detect.exit.memory_limit",
     "com.bugsee.option.detect.exit.not_responding",
     "com.bugsee.option.detect.exit.not_responding.as_crash",
     "com.bugsee.option.detect.exit.other",

@@ -52,8 +52,8 @@ import {
   validateAttributeValue,
 } from './attributes/validate';
 import type { AttributeReadValue, AttributeValue } from './attributes/validate';
-import { encodeExceptionOptions } from './exceptions/options';
-import type { ExceptionOptions } from './exceptions/options';
+import { encodeExceptionOptions, encodeReportOptions } from './exceptions/options';
+import type { ExceptionOptions, ReportOptions } from './exceptions/options';
 import {
   installExceptionHandlers,
   setCrashDetectionOptedOut,
@@ -345,8 +345,9 @@ class Bugsee {
    * (`setLabels`/`setAttribute`, not appending; check `getAttachmentNames()`
    * before adding one).
    *
-   * **Attachments.** A handler report takes up to 1000 attachments on both
-   * platforms. A file is captured when it is added, and `move` is honoured.
+   * **Attachments.** A report holds at most 5 attachments of at most 3 MB each on both
+   * platforms (Android 7.7.0, iOS 7.2.0; it was 1000). An attachment past either limit is
+   * dropped and the SDK logs it. A file is captured when it is added, and `move` is honoured.
    * `onAfterReportCreated` must check `getAttachmentNames()` before adding.
    *
    * A mutation made after the callback settles, or after
@@ -376,19 +377,19 @@ class Bugsee {
    *
    * `summary` and `description` must both be strings (an empty string is
    * fine; only the type is checked). Omitted `severity` crosses as `0`,
-   * which is the SDK's default. Omitted `labels` cross as `null`. There is
-   * no `includeVideo`: a fifth argument throws `TypeError`.
+   * which is the SDK's default. Omitted `labels` cross as `null`.
+   * `options.videoIncluded: false` leaves the captured video out of this
+   * report (Android 7.7.0, iOS 7.2.0); a sixth argument throws `TypeError`.
    */
   upload(
     summary: string,
     description: string,
     severity?: IssueSeverity,
     labels?: readonly string[],
+    options?: ReportOptions,
   ): void {
-    if (arguments.length > 4) {
-      throw new TypeError(
-        'Bugsee.upload takes at most four arguments; 7.x has no includeVideo',
-      );
+    if (arguments.length > 5) {
+      throw new TypeError('Bugsee.upload takes at most five arguments');
     }
     if (typeof summary !== 'string') {
       throw new TypeError(
@@ -405,6 +406,7 @@ class Bugsee {
       description,
       severityArgument(severity, 'upload'),
       labelsArgument(labels, 'upload'),
+      encodeReportOptions(options),
     );
   }
 
@@ -450,7 +452,9 @@ class Bugsee {
    *
    * iOS created-report attachments: at most 3, each at most 3 MiB. The bridge
    * rejects a further or larger one with `E_REPORT_ATTACHMENT_REJECTED`. iOS
-   * ignores `mimeType`. Android's cap is 1000.
+   * ignores `mimeType`. Android's cap is 5 attachments of 3 MiB each (the SDK
+   * declines a further one; the bridge rejects it the same way). The iOS wrapper
+   * stops at 3 on purpose, below the SDK's 5-per-report limit.
    */
   async createReport(): Promise<BugseeCreatedReport | null> {
     return openCreatedReport();
@@ -1086,7 +1090,7 @@ export type {
 export type { BreadcrumbUrlScrubber } from './breadcrumbs/url-scrub';
 export { defaultBreadcrumbUrlScrubber } from './breadcrumbs/url-scrub';
 
-export type { ExceptionOptions } from './exceptions/options';
+export type { ExceptionOptions, ReportOptions } from './exceptions/options';
 export { SpanStatus } from './apm/types';
 export type { SpanAttribute } from './apm/types';
 export type { BugseeSpan, BugseeTransaction } from './apm/span';
