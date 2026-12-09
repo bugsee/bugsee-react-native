@@ -12,7 +12,7 @@ options.triggerByShake = true; // shake-to-report is OFF by default (iOS 7.1.0, 
 await Bugsee.launch('<your app token>', options);
 ```
 
-The tables are checked against the SDK versions pinned in `native-versions.json` (Android 7.6.1, iOS 7.1.0):
+The tables are checked against the SDK versions pinned in `native-versions.json` (Android 7.7.0, iOS 7.2.0):
 a test fails when either SDK registers an option this package has no accessor for, and `yarn check:options-manifests`
 (run in CI and before every publish) compares the option manifest each SDK release published at
 `download.bugsee.com/sdk/options/<platform>/<version>.json` with this package. It fails when an SDK publishes an option
@@ -74,7 +74,7 @@ iOS, does nothing on Android, and reports nothing on either. `launch()` and `rel
 | `captureDeviceAndNetworkNames` | `com.bugsee.option.capture.device-network-names` | `boolean` | iOS | `false` | Record the device and network names. |
 | `captureDiskSpace` | `com.bugsee.option.capture.disk-space` | `boolean` | iOS | `false` | Record free disk space. |
 | `captureLogs` | `com.bugsee.option.capture.logs` | `boolean` | iOS, Android | `true` | Capture logs. Lines sent with `Bugsee.log()` are always recorded. |
-| `logsUseAllSources` | `com.bugsee.option.capture.logs.allsources` | `boolean` | Android | `false` | Query every logging source (system, radio, ...) rather than only the default ones. |
+| `logsUseAllSources` | `com.bugsee.option.capture.logs.allsources` | `boolean` | Android | `false` | Has no effect: the log reader always runs a single `logcat` over the default buffers, so `true` changes neither the command line nor the captured lines. Kept so an existing configuration keeps loading. **Deprecated** — Android 7.7.0 deprecated this option; it has no effect and will be removed. |
 | `captureLogsLevel` | `com.bugsee.option.capture.logs.level` | `enum LogLevel` | iOS, Android | `Verbose` | Least severe level captured; see `LogLevel`. Also accepts a plain `number`, which this accessor always took, so a level read from config still compiles. |
 | `captureOSLogs` | `com.bugsee.option.capture.logs.oslog` | `boolean` | iOS | `false` | Has no effect: the iOS SDK accepts the key and ignores it. **Deprecated** — The iOS SDK permanently disables OSLog capture. |
 | `captureNetwork` | `com.bugsee.option.capture.network` | `boolean` | iOS, Android | `true` | Capture network events. |
@@ -124,6 +124,7 @@ iOS, does nothing on Android, and reports nothing on either. `launch()` and `rel
 | `detectAndReportExitDependencyDied` | `com.bugsee.option.detect.exit.dependency_died` | `boolean` | Android | `false` | Report exits caused by a dependency process dying. |
 | `detectAndReportExitExcessiveResourceUsage` | `com.bugsee.option.detect.exit.excessive_resource_usage` | `boolean` | Android | `false` | Report exits caused by excessive resource usage. |
 | `detectAndReportExitLowMemory` | `com.bugsee.option.detect.exit.low_memory` | `boolean` | Android | `true` | Report exits caused by low memory (the OOM killer). |
+| `detectAndReportExitMemoryLimit` | `com.bugsee.option.detect.exit.memory_limit` | `boolean` | Android | `true` | Report exits caused by the platform Memory Limiter (Android 17+), which terminates an app that keeps allocating past its per-app memory limit. Reported under the domain `AppExit::MemoryLimit`, as a crash unless `detectAndReportExitLowMemoryBackgroundAsError` applies. When this is `false` such a kill is not reported at all, not even as "other". The default is `true`. Android 7.7.0. |
 | `detectAndReportExitNotResponding` | `com.bugsee.option.detect.exit.not_responding` | `boolean` | Android | `true` | Report exits caused by the app not responding (ANR). |
 | `detectAndReportExitNotRespondingAsCrash` | `com.bugsee.option.detect.exit.not_responding.as_crash` | `boolean` | Android | `false` | Report ANR exits as crashes instead of non-fatal errors. |
 | `detectAndReportExitOther` | `com.bugsee.option.detect.exit.other` | `boolean` | Android | `false` | Report exits with an "other" reason. |
