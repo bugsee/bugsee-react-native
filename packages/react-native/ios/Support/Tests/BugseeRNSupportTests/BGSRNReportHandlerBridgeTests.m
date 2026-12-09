@@ -25,7 +25,7 @@
 /// twice; never running it stalls the report until the SDK's own timeout.
 ///
 /// Mirrors Android's `ReportHandlerBridgeTest` by name, except where iOS
-/// differs on purpose: a recovered (off-main) report reaches JS here.
+/// differs on purpose: a recovered report reaches JS here.
 @interface BGSRNReportHandlerBridgeTests : XCTestCase
 @end
 
@@ -84,7 +84,7 @@
 }
 
 - (void)dispatchLive:(BGSRNReportPhase)phase terminating:(BOOL)terminating {
-  [_bridge dispatchPhase:phase report:_report isTerminating:terminating onMainThread:YES completion:_completion];
+  [_bridge dispatchPhase:phase report:_report isTerminating:terminating completionAwaited:YES completion:_completion];
 }
 
 - (void)fireDue {
@@ -269,10 +269,10 @@
 }
 
 /// A dead bridge (module gone, emitter unset) reports the emit as not
-/// delivered, on the SDK's thread (main, on the live path). JS will never
-/// answer, so the bridge answers for it now -- by branching on the result,
-/// not by catching: nothing may unwind through this non-exception-safe ARC
-/// file.
+/// delivered, on the SDK's thread (main, on the live path up to iOS SDK 7.1.0).
+/// JS will never answer, so the bridge answers for it now -- by branching on
+/// the result, not by catching: nothing may unwind through this
+/// non-exception-safe ARC file.
 - (void)testASinkThatCannotDeliverStillCompletes {
   [_bridge attach:_sink block:^BOOL(NSDictionary *request) {
     return NO;
@@ -315,7 +315,7 @@
     [_bridge dispatchPhase:BGSRNReportPhaseBefore
                     report:report
              isTerminating:NO
-              onMainThread:YES
+         completionAwaited:YES
                 completion:completion];
     XCTAssertTrue([_bridge complete:_requests.lastObject[@"handleId"]]);
   }
@@ -332,14 +332,14 @@
   BGSCallback throwing = ^{
     [NSException raise:NSInternalInconsistencyException format:@"sdk failure"];
   };
-  [_bridge dispatchPhase:BGSRNReportPhaseBefore report:_report isTerminating:NO onMainThread:YES completion:throwing];
+  [_bridge dispatchPhase:BGSRNReportPhaseBefore report:_report isTerminating:NO completionAwaited:YES completion:throwing];
 
   XCTAssertTrue([_bridge complete:_requests.lastObject[@"handleId"]]);
 
   XCTAssertNoThrow([_bridge dispatchPhase:BGSRNReportPhaseBefore
                                    report:_report
                             isTerminating:YES
-                             onMainThread:YES
+                        completionAwaited:YES
                                completion:throwing]);
 }
 
@@ -366,12 +366,12 @@
                                                     request[@"handleId"]]));
 }
 
-/// Unlike Android, a recovered report (off main) DOES reach JS on iOS: the SDK
+/// Unlike Android, a recovered report DOES reach JS on iOS: the SDK
 /// re-persists it when a late completion arrives. It gets the short deadline.
 - (void)testARecoveredReportReachesJsWithTheRecoveryDeadline {
   [self attachWithBothPhases];
 
-  [_bridge dispatchPhase:BGSRNReportPhaseAfter report:_report isTerminating:NO onMainThread:NO completion:_completion];
+  [_bridge dispatchPhase:BGSRNReportPhaseAfter report:_report isTerminating:NO completionAwaited:NO completion:_completion];
 
   XCTAssertEqual(_requests.count, 1u);
   XCTAssertEqualObjects(_requests[0][@"deadlineMs"], @2500.0);
