@@ -31,6 +31,12 @@ FOUNDATION_EXPORT NSErrorDomain const BGSRNExceptionsErrorDomain;
 + (nullable BGSRNExceptionOptions *)loggingOptionsFromJSON:(nullable NSString *)json
                                                      error:(NSError *_Nullable *_Nullable)error;
 
+/// Like `loggingOptionsFromJSON:`, but options refused as a whole (a bad
+/// `domain`, say) still yield an options object carrying an explicit
+/// `videoIncluded: false`, so a privacy request never fails open. nil for nil
+/// text, or refused text without such a `false`.
++ (nullable BGSRNExceptionOptions *)loggingOptionsOrVideoOnlyFromJSON:(nullable NSString *)json;
+
 /// The per-call options dictionary of `+logException:reason:options:completion:`:
 /// the domain when there is one, `skipFrames` 0, and `videoIncluded` `@NO` only
 /// when the video is left out. `options` may be nil.

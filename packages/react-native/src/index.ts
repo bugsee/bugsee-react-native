@@ -444,7 +444,9 @@ class Bugsee {
    *
    * iOS created-report attachments: at most 3, each at most 3 MiB. The bridge
    * rejects a further or larger one with `E_REPORT_ATTACHMENT_REJECTED`. iOS
-   * ignores `mimeType`. Android's cap is 1000.
+   * ignores `mimeType`. Android's cap is 5 attachments of 3 MiB each (the SDK
+   * declines a further one; the bridge rejects it the same way). The iOS wrapper
+   * stops at 3 on purpose, below the SDK's 5-per-report limit.
    */
   async createReport(): Promise<BugseeCreatedReport | null> {
     return openCreatedReport();

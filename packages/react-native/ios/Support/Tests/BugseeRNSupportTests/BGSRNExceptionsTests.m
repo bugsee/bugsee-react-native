@@ -24,6 +24,17 @@
   XCTAssertEqualObjects(error.domain, BGSRNExceptionsErrorDomain);
 }
 
+- (void)testABadDomainDoesNotDropAnExplicitVideoExclusion {
+  NSString *json = @"{\"domain\": 5, \"videoIncluded\": false}";
+  [self assertBad:json];
+  BGSRNExceptionOptions *opts = [BGSRNExceptions loggingOptionsOrVideoOnlyFromJSON:json];
+  XCTAssertNotNil(opts);
+  XCTAssertTrue(opts.videoExcluded);
+  XCTAssertNil([BGSRNExceptions loggingOptionsOrVideoOnlyFromJSON:@"{\"domain\": 5}"]);
+  XCTAssertNil([BGSRNExceptions loggingOptionsOrVideoOnlyFromJSON:@"{\"domain\": 5, \"videoIncluded\": true}"]);
+  XCTAssertNil([BGSRNExceptions loggingOptionsOrVideoOnlyFromJSON:nil]);
+}
+
 - (void)testTheNameIsTheBackendContract {
   XCTAssertEqualObjects(BGSRNReactNativeExceptionName, @"ReactNativeWebException");
 }

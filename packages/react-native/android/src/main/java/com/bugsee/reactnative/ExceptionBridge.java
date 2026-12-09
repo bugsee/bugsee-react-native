@@ -113,8 +113,14 @@ final class ExceptionBridge {
     ) {
         String domain = null;
         boolean videoIncluded = true;
+        // Independent reads: a bad `domain` must not turn an explicit
+        // `videoIncluded: false` back into "include the video".
         try {
             domain = domain(optionsJson);
+        } catch (final BridgeJson.BadJson e) {
+            Log.e(TAG, "exception options rejected: " + e.getMessage());
+        }
+        try {
             videoIncluded = videoIncluded(optionsJson);
         } catch (final BridgeJson.BadJson e) {
             Log.e(TAG, "exception options rejected: " + e.getMessage());

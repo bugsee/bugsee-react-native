@@ -13,7 +13,9 @@ Native SDKs: **Android 7.7.0** (Gradle plugin **4.1.1**), **iOS 7.2.0**.
   Everything else in it is unchanged, and the bundle lists the video as absent. Only a boolean counts.
   Earlier betas accepted `includeVideo`, which was never applied; it is still an error.
 - **Attachments.** A report now holds at most 5 attachments of at most 3 MB each, on both platforms (it was
-  1000). An attachment past either limit is dropped and the SDK logs it.
+  1000). An attachment past either limit is dropped and the SDK logs it. A created report
+  (`createReport`) is stricter on iOS: the wrapper still accepts 3 (it was 3 before) and rejects the
+  fourth with `E_REPORT_ATTACHMENT_REJECTED`; on Android it is 5, and the extra is rejected the same way.
 - **Android: memory-limit kills.** New launch option `detectAndReportExitMemoryLimit` (default `true`) reports
   an app killed by the Android 17 Memory Limiter, under the domain `AppExit::MemoryLimit`.
 - **Android: `logsUseAllSources` is deprecated.** It has no effect and will be removed.

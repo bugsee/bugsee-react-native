@@ -1454,6 +1454,8 @@ static NSDictionary *BGSRNResolvedLaunchOptions(NSDictionary *options) {
         [BGSRNExceptions loggingOptionsFromJSON:optionsJson error:&error];
     if (optionsJson != nil && opts == nil) {
       NSLog(@"BugseeRN exception options unparseable: %@", BGSRNErrorMessage(error));
+      // An explicit `videoIncluded: false` survives a bad `domain`.
+      opts = [BGSRNExceptions loggingOptionsOrVideoOnlyFromJSON:optionsJson];
     }
     const NSUInteger bytes = [payloadJson lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     // WORKAROUND for bugsee-cocoa#227: held while the SDK is Launching, which
@@ -1534,6 +1536,7 @@ static NSDictionary *BGSRNResolvedLaunchOptions(NSDictionary *options) {
         [BGSRNExceptions loggingOptionsFromJSON:optionsJson error:&optionsError];
     if (optionsJson != nil && opts == nil) {
       NSLog(@"BugseeRN upload options unparseable: %@", BGSRNErrorMessage(optionsError));
+      opts = [BGSRNExceptions loggingOptionsOrVideoOnlyFromJSON:optionsJson];
     }
     // WORKAROUND for bugsee-cocoa#227: held while the SDK is Launching
     // (BGSRNLaunchHold). Severity is resolved at replay, against the options

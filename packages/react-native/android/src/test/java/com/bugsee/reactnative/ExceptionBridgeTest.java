@@ -173,6 +173,14 @@ public class ExceptionBridgeTest {
     }
 
     @Test
+    public void handledHonoursVideoExcludedEvenWhenTheDomainIsBad() {
+        final RecordingSdk sdk = new RecordingSdk();
+        ExceptionBridge.logHandled(sdk, "{}", "{\"domain\":5,\"videoIncluded\":false}");
+        assertEquals(1, sdk.calls.size());
+        assertEquals(false, sdk.calls.get(0).videoIncluded);
+    }
+
+    @Test
     public void handledKeepsTheVideoWhenTheOptionsAreBad() {
         final RecordingSdk sdk = new RecordingSdk();
         ExceptionBridge.logHandled(sdk, "{}", "{\"videoIncluded\":\"no\"}");

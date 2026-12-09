@@ -72,6 +72,24 @@ static id Fail(NSError **out, NSError *made) {
   return opts;
 }
 
++ (BGSRNExceptionOptions *)loggingOptionsOrVideoOnlyFromJSON:(NSString *)json {
+  BGSRNExceptionOptions *opts = [self loggingOptionsFromJSON:json error:NULL];
+  if (opts != nil || json == nil) {
+    return opts;
+  }
+  // The options were refused as a whole (say, a bad `domain`). An explicit
+  // `videoIncluded: false` still stands: a privacy request must not fail open.
+  NSDictionary<NSString *, id> *object = BGSRNJSONObject(json, NULL);
+  id videoIncluded = object[@"videoIncluded"];
+  if ([videoIncluded isKindOfClass:NSNumber.class] &&
+      CFGetTypeID((__bridge CFTypeRef)videoIncluded) == CFBooleanGetTypeID() &&
+      ![(NSNumber *)videoIncluded boolValue]) {
+    opts = [BGSRNExceptionOptions new];
+    opts.videoExcluded = YES;
+  }
+  return opts;
+}
+
 + (NSDictionary<NSString *, id> *)handledExceptionSDKOptions:(BGSRNExceptionOptions *)options {
   NSMutableDictionary<NSString *, id> *out = [NSMutableDictionary dictionaryWithCapacity:3];
   if (options.domain != nil) {
