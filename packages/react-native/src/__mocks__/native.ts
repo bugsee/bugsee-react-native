@@ -268,7 +268,7 @@ export const native = {
   getStatus: jest.fn<Promise<number>, []>(),
   getLaunchOptions: jest.fn<Promise<Record<string, unknown>>, []>(),
   testCrash: jest.fn<void, []>(),
-  upload: jest.fn<void, [string, string, number, string[] | null]>(),
+  upload: jest.fn<void, [string, string, number, string[] | null, string | null]>(),
   showReportDialog:
     jest.fn<void, [string | null, string | null, number, string[] | null]>(),
   log: jest.fn<void, [string, number, boolean]>(),

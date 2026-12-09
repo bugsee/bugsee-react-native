@@ -103,6 +103,7 @@ const ANDROID: [string, string, unknown][] = [
   ['detectAndReportExitDependencyDied', 'com.bugsee.option.detect.exit.dependency_died', false],
   ['detectAndReportExitExcessiveResourceUsage', 'com.bugsee.option.detect.exit.excessive_resource_usage', false],
   ['detectAndReportExitLowMemory', 'com.bugsee.option.detect.exit.low_memory', false],
+  ['detectAndReportExitMemoryLimit', 'com.bugsee.option.detect.exit.memory_limit', false],
   ['detectAndReportExitNotResponding', 'com.bugsee.option.detect.exit.not_responding', false],
   ['detectAndReportExitNotRespondingAsCrash', 'com.bugsee.option.detect.exit.not_responding.as_crash', false],
   ['detectAndReportExitOther', 'com.bugsee.option.detect.exit.other', false],
