@@ -18,6 +18,7 @@ import com.bugsee.library.contracts.exchange.BugseeExchangeFactory;
 import com.bugsee.library.contracts.options.IssueSeverity;
 import com.bugsee.library.contracts.options.Options;
 import com.bugsee.library.contracts.options.OptionsContainer;
+import com.bugsee.library.contracts.options.ReportOptions;
 import com.bugsee.library.contracts.performance.Span;
 import com.bugsee.library.contracts.performance.SpanStatus;
 import com.bugsee.library.contracts.performance.Transaction;
@@ -78,8 +79,23 @@ public class BugseeModule extends NativeBugseeSpec
     /** Production adapter: the SDK's handled / unhandled entry points. */
     private static final ExceptionBridge.Sdk PROD_EXCEPTION_SDK = new ExceptionBridge.Sdk() {
         @Override
-        public void logException(final Throwable t, @Nullable final String domain) {
-            Bugsee.logException(t, domain, 0);
+        public void logException(
+                final Throwable t,
+                @Nullable final String domain,
+                final boolean videoIncluded
+        ) {
+            if (videoIncluded) {
+                Bugsee.logException(t, domain, 0);
+                return;
+            }
+            // 7.7.0: the per-call options leave this report's video out.
+            final Map<String, Object> options = new HashMap<>(4);
+            if (domain != null) {
+                options.put(ReportOptions.Domain, domain);
+            }
+            options.put(ReportOptions.SkipFrames, 0);
+            options.put(ReportOptions.VideoIncluded, Boolean.FALSE);
+            Bugsee.logException(t, options);
         }
 
         @Override
@@ -538,22 +554,26 @@ public class BugseeModule extends NativeBugseeSpec
 
     /**
      * JS has already checked the strings, the severity range and the labels.
-     * {@code severity} 0 and a null label list are the SDK default. A throw
-     * from the SDK must not escape a void method.
+     * {@code severity} 0 and a null label list are the SDK default.
+     * {@code optionsJson} is {@code {videoIncluded?}} or null; {@code false}
+     * leaves the video out of this report. A throw from the SDK must not
+     * escape a void method.
      */
     @Override
     public void upload(
             final String summary,
             final String description,
             final double severity,
-            @Nullable final ReadableArray labels
+            @Nullable final ReadableArray labels,
+            @Nullable final String optionsJson
     ) {
         try {
             Bugsee.upload(
                     summary,
                     description,
                     ReportArgs.severity((int) severity),
-                    ReportArgs.labels(labels == null ? null : labels.toArrayList()));
+                    ReportArgs.labels(labels == null ? null : labels.toArrayList()),
+                    ExceptionBridge.uploadOptions(optionsJson));
         } catch (final RuntimeException e) {
             Log.e(TAG, "upload failed: " + e.getClass().getName());
         }

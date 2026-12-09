@@ -27,24 +27,31 @@ public class ExceptionBridgeTest {
             final String kind;
             final Throwable throwable;
             @Nullable final String domain;
+            final boolean videoIncluded;
             @Nullable final Map<String, Object> options;
 
             Call(
                     final String kind,
                     final Throwable throwable,
                     @Nullable final String domain,
+                    final boolean videoIncluded,
                     @Nullable final Map<String, Object> options
             ) {
                 this.kind = kind;
                 this.throwable = throwable;
                 this.domain = domain;
+                this.videoIncluded = videoIncluded;
                 this.options = options;
             }
         }
 
         @Override
-        public void logException(final Throwable t, @Nullable final String domain) {
-            calls.add(new Call("handled", t, domain, null));
+        public void logException(
+                final Throwable t,
+                @Nullable final String domain,
+                final boolean videoIncluded
+        ) {
+            calls.add(new Call("handled", t, domain, videoIncluded, null));
             if (throwOnNext != null) {
                 final RuntimeException e = throwOnNext;
                 throwOnNext = null;
@@ -54,7 +61,7 @@ public class ExceptionBridgeTest {
 
         @Override
         public void logUnhandledException(final Throwable t, @Nullable final Map<String, Object> options) {
-            calls.add(new Call("unhandled", t, null, options));
+            calls.add(new Call("unhandled", t, null, true, options));
             if (throwOnNext != null) {
                 final RuntimeException e = throwOnNext;
                 throwOnNext = null;
@@ -135,6 +142,61 @@ public class ExceptionBridgeTest {
         assertEquals("handled", call.kind);
         assertEquals(payload, call.throwable.getMessage());
         assertNull(call.domain);
+    }
+
+    @Test
+    public void videoIncludedIsOnUnlessExplicitlyFalse() throws Exception {
+        assertTrue(ExceptionBridge.videoIncluded(null));
+        assertTrue(ExceptionBridge.videoIncluded("{}"));
+        assertTrue(ExceptionBridge.videoIncluded("{\"videoIncluded\":true}"));
+        assertEquals(false, ExceptionBridge.videoIncluded("{\"videoIncluded\":false}"));
+        // The old, never-applied key is not an alias.
+        assertTrue(ExceptionBridge.videoIncluded("{\"includeVideo\":false}"));
+    }
+
+    @Test
+    public void aWronglyTypedVideoIncludedIsABadJson() {
+        try {
+            ExceptionBridge.videoIncluded("{\"videoIncluded\":0}");
+            fail("expected BadJson for a number: the SDK counts only a boolean");
+        } catch (final BridgeJson.BadJson expected) {
+            // Reached.
+        }
+    }
+
+    @Test
+    public void handledCarriesVideoIncludedFalseToTheSdk() {
+        final RecordingSdk sdk = new RecordingSdk();
+        ExceptionBridge.logHandled(sdk, "{}", "{\"domain\":\"d\",\"videoIncluded\":false}");
+        assertEquals("d", sdk.calls.get(0).domain);
+        assertEquals(false, sdk.calls.get(0).videoIncluded);
+    }
+
+    @Test
+    public void handledHonoursVideoExcludedEvenWhenTheDomainIsBad() {
+        final RecordingSdk sdk = new RecordingSdk();
+        ExceptionBridge.logHandled(sdk, "{}", "{\"domain\":5,\"videoIncluded\":false}");
+        assertEquals(1, sdk.calls.size());
+        assertEquals(false, sdk.calls.get(0).videoIncluded);
+    }
+
+    @Test
+    public void handledKeepsTheVideoWhenTheOptionsAreBad() {
+        final RecordingSdk sdk = new RecordingSdk();
+        ExceptionBridge.logHandled(sdk, "{}", "{\"videoIncluded\":\"no\"}");
+        assertEquals(1, sdk.calls.size());
+        assertTrue(sdk.calls.get(0).videoIncluded);
+    }
+
+    @Test
+    public void uploadOptionsAreNullUnlessTheVideoIsLeftOut() {
+        assertNull(ExceptionBridge.uploadOptions(null));
+        assertNull(ExceptionBridge.uploadOptions("{}"));
+        assertNull(ExceptionBridge.uploadOptions("{\"videoIncluded\":true}"));
+        assertNull(ExceptionBridge.uploadOptions("not-json"));
+        final Map<String, Object> options = ExceptionBridge.uploadOptions("{\"videoIncluded\":false}");
+        assertEquals(1, options.size());
+        assertEquals(Boolean.FALSE, options.get("videoIncluded"));
     }
 
     @Test
