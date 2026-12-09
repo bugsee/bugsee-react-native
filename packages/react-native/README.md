@@ -9,7 +9,7 @@ added.
 
 ## Status: beta
 
-This is a beta (`7.0.0-beta6`), built on the 7.x native SDKs (Android 7.6.1, iOS 7.1.0). `latest` and `beta` both point at it for now, so a plain
+This is a beta (`7.0.0-beta6`), built on the 7.x native SDKs (Android 7.7.0, iOS 7.2.0). `latest` and `beta` both point at it for now, so a plain
 `yarn add @bugsee/react-native` installs it; the `@beta` form in [Install](#install)
 keeps following betas once a stable release exists. The API can still change
 between betas.
@@ -786,9 +786,9 @@ then run `pod install` again:
 ```
 
 **`TypeError: ExceptionOptions has unknown key "labels"` (or
-`"includeVideo"`).** `Bugsee.logException` takes `{ domain }` only, as the
-7.x native SDKs do, and throws on any other key before anything is sent.
-Earlier betas accepted `labels` and `includeVideo`. Set labels from the
+`"includeVideo"`).** `Bugsee.logException` takes `{ domain, videoIncluded }`
+only, as the 7.x native SDKs do, and throws on any other key before anything
+is sent. Earlier betas accepted `labels` and `includeVideo`. Set labels from the
 report handler instead. It has no per-call context: the labels it sets land
 on every report it handles, not only on one `logException` call's.
 `onAfterReportCreated` may run more than once, so set the labels rather than
@@ -804,8 +804,14 @@ The handler sees only the reports that reach JavaScript. An Android NDK
 relaunch never does, and an iOS report recovered at launch is best-effort;
 `BugseeReportHandler` has the details.
 
-`includeVideo` has no replacement: neither SDK can leave the video out of a
-single report.
+`includeVideo` was never applied. Its replacement is `videoIncluded: false`
+(Android 7.7.0, iOS 7.2.0), which leaves the captured video out of that one
+report; the bundle then lists the video as absent. It is accepted by
+`Bugsee.logException(error, { videoIncluded: false })` and as the fifth
+argument of `Bugsee.upload(summary, description, severity, labels, { videoIncluded: false })`.
+Only a boolean counts: `0` and `1` throw. Frames that are already captured are
+not redacted, so a later report whose window overlaps them still includes them;
+to keep content out of every report use blackout or secure views.
 
 ## Examples
 

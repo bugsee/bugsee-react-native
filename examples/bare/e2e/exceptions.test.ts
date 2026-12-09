@@ -28,8 +28,10 @@
  *   BUGSEE_E2E exc boundary-onError / boundary-fallback
  *   BUGSEE_E2E exc app-handler fatal=<bool>
  *
- * Handled exceptions take a `domain` only: labels and `includeVideo` are no
- * longer `logException` options (labels are set through `setReportHandler`).
+ * Handled exceptions take `domain` and `videoIncluded` only: labels and
+ * `includeVideo` are not `logException` options (labels are set through
+ * `setReportHandler`; `videoIncluded: false` is the per-call way to leave the
+ * video out, Android 7.7.0 / iOS 7.2.0, not yet covered by a device case).
  * Case 10 was `it.failing` on 7.3.0, which also filed an error report for an
  * unhandled exception; 7.3.1 files the crash only (bugsee-android d390b5203,
  * #192), so it is a plain `it`. On iOS it is a plain `it` too (Debug files no
