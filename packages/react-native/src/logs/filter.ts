@@ -5,11 +5,15 @@ import NativeBugsee from '../NativeBugsee';
  * One log line in, the line to keep out.
  *
  * A string replaces the line. `null` and `undefined` drop it. A promise is
- * waited on, for at most 9 s: an answer after that is ignored. On iOS the
+ * waited on. For a line the SDK captured (`console.*`, RCTLog) native waits,
+ * for at most 9 s, and asks JS: an answer after that is ignored. On iOS the
  * bridge drops the line at 9 s (the SDK has no deadline). On Android the
- * bridge stops waiting at 9 s and the SDK drops the line at 10 s. This
- * function does not add a timeout of its own: a timeout here that then passed
- * the original line would leak exactly what the filter exists to remove.
+ * bridge stops waiting at 9 s and the SDK drops the line at 10 s. For a
+ * `Bugsee.log` line with `requiresFiltering`, `log()` runs the filter itself
+ * and waits 10 s, as Android's SDK does. A filter that does not answer drops
+ * the line on either path. This function does not add a timeout of its own: a
+ * timeout here that then passed the original line would leak exactly what the
+ * filter exists to remove.
  */
 export type LogFilter = (
   line: string,
@@ -51,6 +55,11 @@ export function setLogFilter(callback?: LogFilter | null): void {
   }
   current = callback ?? undefined;
   NativeBugsee.setLogFilterEnabled(current !== undefined);
+}
+
+/** The app's filter, for `log()` to run itself. */
+export function currentLogFilter(): LogFilter | undefined {
+  return current;
 }
 
 /**
