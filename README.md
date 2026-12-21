@@ -31,7 +31,9 @@ Design notes live in [`docs/design`](docs/design); the cross-platform wrapper
 
 Releases run from the manual [Release workflow](.github/workflows/release.yml), which publishes
 through npm trusted publishing (no token in this repository) after the lint, typecheck and unit
-gates and `scripts/check-publishable.mjs` pass. It defaults to a dry run.
+gates and `scripts/check-publishable.mjs` pass. It defaults to a dry run. After a real publish, a separate job
+keeps `latest` in the public SDK version file (`download.bugsee.com/sdk/meta/react_native/versions.json`)
+current; pre-releases are ignored.
 
 ## Licence
 
