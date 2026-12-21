@@ -18,9 +18,10 @@ name: Release
 # `update-sdk-metadata` also runs after a fully successful publish (never on a dry run) and keeps `latest` in
 # https://download.bugsee.com/sdk/meta/react_native/versions.json current through the shared action
 # bugsee/.github/actions/update-sdk-metadata. It holds no secret but its own AWS OIDC token (environment
-# `sdk-metadata`), so the action cannot reach the npm or repository credentials; it warns and does nothing
-# until the `SDK_METADATA_ROLE_ARN` variable is set on that environment, and the action itself ignores
-# pre-releases.
+# `sdk-metadata`), so the action cannot reach the npm or repository credentials. It runs only when the
+# release moved the npm `latest` dist-tag (`tag` or `also_tag` is `latest`): a version published under
+# `beta` or `next` alone is not the one customers should upgrade to. It fails until the
+# `SDK_METADATA_ROLE_ARN` variable is set on that environment, and the action itself ignores pre-releases.
 #
 # Recovery: if `publish` fails after the packages are on npm (for example a dist-tag that could not be moved),
 # `update-sdk-metadata` is skipped. Repair the tag by hand as the step lists, then re-run this workflow with the
@@ -231,16 +232,16 @@ jobs:
   update-sdk-metadata:
     name: update SDK version file
     needs: publish
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !inputs.dry_run && (inputs.tag == 'latest' || inputs.also_tag == 'latest') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Holds no secret but its AWS OIDC token, so a tampered action cannot reach npm or signing credentials.
-    # No checkout. Does nothing (warns) until SDK_METADATA_ROLE_ARN is set on this environment.
+    # No checkout. Fails until SDK_METADATA_ROLE_ARN is set on this environment.
     environment: sdk-metadata
     permissions:
       id-token: write
     steps:
-      - uses: bugsee/.github/actions/update-sdk-metadata@20b088fb7771a07dea93f15a3be4657eea3c0d56 # bugsee/.github#14
+      - uses: bugsee/.github/actions/update-sdk-metadata@0b6a0d55eeaea3c533940af87befe5f26e7017f2 # bugsee/.github#14
         with:
           sdk: react_native
           version: ${{ needs.publish.outputs.version }}

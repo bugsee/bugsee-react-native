@@ -33,7 +33,7 @@ Releases run from the manual [Release workflow](.github/workflows/release.yml), 
 through npm trusted publishing (no token in this repository) after the lint, typecheck and unit
 gates and `scripts/check-publishable.mjs` pass. It defaults to a dry run. After a real publish, a separate job
 keeps `latest` in the public SDK version file (`download.bugsee.com/sdk/meta/react_native/versions.json`)
-current; pre-releases are ignored.
+current when the release moves the npm `latest` dist-tag; pre-releases are ignored.
 
 ## Licence
 
