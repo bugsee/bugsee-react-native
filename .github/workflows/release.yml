@@ -21,6 +21,11 @@ name: Release
 # `sdk-metadata`), so the action cannot reach the npm or repository credentials; it warns and does nothing
 # until the `SDK_METADATA_ROLE_ARN` variable is set on that environment, and the action itself ignores
 # pre-releases.
+#
+# Recovery: if `publish` fails after the packages are on npm (for example a dist-tag that could not be moved),
+# `update-sdk-metadata` is skipped. Repair the tag by hand as the step lists, then re-run this workflow with the
+# same inputs: publish-all skips versions already on npm and re-applies tags, so the run goes green and
+# `update-sdk-metadata` then runs. If only `update-sdk-metadata` failed, use "Re-run failed jobs".
 # The gates are the same lint, typecheck and unit tests CI runs, the release metadata gate, and
 # `prepack`'s refusal to pack a SNAPSHOT pin.
 #
