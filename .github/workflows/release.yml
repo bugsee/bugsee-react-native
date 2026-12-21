@@ -151,6 +151,8 @@ jobs:
     outputs:
       # The version just published, for update-sdk-metadata.
       version: ${{ steps.version.outputs.version }}
+      # 'true' when this run moves the npm `latest` dist-tag, read the way publish-all.mjs reads the tags.
+      moves_latest: ${{ steps.version.outputs.moves_latest }}
     steps:
       - name: A real publish runs from main only
         env:
@@ -170,9 +172,17 @@ jobs:
 
       # The packages share one version (the release gate in `check` enforces it); read it from the same
       # commit `check` packed. Reads package.json only; nothing is installed or run from the repository.
+      # Also whether `latest` moves: `tag`, or any of the comma-separated, trimmed `also_tag` entries, as
+      # publish-all.mjs splits them (so " latest " and "next,latest" count).
       - name: Read the version being published
         id: version
-        run: echo "version=$(node -p "require('./packages/react-native/package.json').version")" >> "$GITHUB_OUTPUT"
+        env:
+          NPM_TAG: ${{ inputs.tag }}
+          ALSO_TAG: ${{ inputs.also_tag }}
+        run: |
+          echo "version=$(node -p "require('./packages/react-native/package.json').version")" >> "$GITHUB_OUTPUT"
+          moves=$(node -e 'const t=[process.env.NPM_TAG, ...(process.env.ALSO_TAG||"").split(",").map((s)=>s.trim())]; console.log(t.includes("latest"))')
+          echo "moves_latest=$moves" >> "$GITHUB_OUTPUT"
 
       # Trusted publishing needs npm >= 11.5.1 for `npm publish`, and a newer npm for `npm dist-tag`: the
       # runner's npm 11.19 does the OIDC exchange only for publish, so moving `latest` failed with E401
@@ -232,7 +242,7 @@ jobs:
   update-sdk-metadata:
     name: update SDK version file
     needs: publish
-    if: ${{ !inputs.dry_run && (inputs.tag == 'latest' || inputs.also_tag == 'latest') }}
+    if: ${{ !inputs.dry_run && needs.publish.outputs.moves_latest == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Holds no secret but its AWS OIDC token, so a tampered action cannot reach npm or signing credentials.
