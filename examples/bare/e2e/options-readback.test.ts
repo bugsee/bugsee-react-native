@@ -163,7 +163,7 @@ describeDevice(`every launch option read back on ${TARGET_NAME}`, () => {
   it('[OPT-ACC-08][API-44] every enum value reads back as its internal value, not an ordinal', () => {
     const table = { ...ENUM_VALUES, ...(ON_IOS ? {} : ANDROID_ENUM_VALUES) };
     for (const [key, values] of Object.entries(table)) {
-      const line = log!.all(new RegExp(`BUGSEE_E2E api opt enum nonce=${enumsRun.scenario.nonce} key=${key.replace(/\./g, '\\.')} `), enumsRun.start)[0];
+      const line = log!.all(new RegExp(`BUGSEE_E2E api opt enum nonce=${enumsRun.scenario.nonce} key=${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} `), enumsRun.start)[0];
       expect({ key, logged: line !== undefined }).toEqual({ key, logged: true });
       const readback = jsonAfter<Record<string, unknown>>(line!.text, 'readback');
       report(`enum ${key}`, readback);

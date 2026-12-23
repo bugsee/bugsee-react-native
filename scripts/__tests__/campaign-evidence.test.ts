@@ -297,6 +297,17 @@ describe('buildRows and rendering', () => {
     expect(buildRows([items[1]!], [], [{ id: 'API-38', target: 'B', cell: 'N/A (x)', evidence: '' }])[0]!.evidence).toBe('');
   });
 
+  it('escapes a backslash in a Markdown cell, so it cannot undo the escape of a pipe', () => {
+    const rows = buildRows([{ id: 'API-1', item: 'a\\|b', proofs: [] }], [], []);
+    expect(renderMarkdown(rows, [], [])).toContain('| API-1 | a\\\\\\|b |');
+  });
+
+  it('redacts a secret that Markdown escaping would change', () => {
+    const secret = 'pass\\word|1234';
+    const rows = buildRows([{ id: 'API-1', item: `x ${secret}`, proofs: [] }], [], []);
+    expect(renderMarkdown(rows, [], [secret])).toContain('| API-1 | x [redacted] |');
+  });
+
   it('renders Markdown and CSV, escaping pipes, and redacts every secret', () => {
     const secret = '1f2e3d4c-5b6a-4789-8abc-def012345678';
     const rows = buildRows([{ id: 'API-1', item: `a | b ${secret}`, proofs: [] }], [], [

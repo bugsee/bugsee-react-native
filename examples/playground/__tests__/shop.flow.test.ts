@@ -179,6 +179,14 @@ test.each([
   expect(inner.password).toBe('***');
 });
 
+test('an unterminated password full of backslashes does not backtrack exponentially', () => {
+  // 80 backslashes took the earlier pattern over a second, doubling every few more.
+  const body = `\\"password\\":\\"${'\\'.repeat(20000)}`;
+  const start = Date.now();
+  expect(redactPasswords(body)).toBe(body);
+  expect(Date.now() - start).toBeLessThan(1000);
+});
+
 test('a full httpbin echo keeps the email and redacts both password copies', () => {
   const sent = JSON.stringify({ email: 'a@b.co', password: 'hunter2' });
   const echo = JSON.stringify({ data: sent, json: JSON.parse(sent), url: 'https://httpbin.org/anything' }, null, 2);

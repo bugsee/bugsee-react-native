@@ -20,6 +20,10 @@ on:
       - examples/bare/android/**
       - examples/expo/**
 
+# Least privilege: no job here writes to the repo, issues or PRs.
+permissions:
+  contents: read
+
 concurrency:
   group: campaign-windows-${{ github.ref }}
   cancel-in-progress: true

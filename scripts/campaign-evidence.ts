@@ -372,7 +372,7 @@ export function redact(text: string, secrets: readonly string[]): string {
 }
 
 function mdCell(text: string): string {
-  return text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  return text.replace(/[\\|]/g, '\\$&').replace(/\r?\n/g, ' ');
 }
 
 export function renderMarkdown(rows: readonly EvidenceRow[], header: readonly string[], secrets: readonly string[]): string {
@@ -383,8 +383,9 @@ export function renderMarkdown(rows: readonly EvidenceRow[], header: readonly st
     '',
     '| ID | Item | A (WOD_LX1) | S (sim) | X (XS) | B | STG | Verdict | Evidence / notes |',
     '|---|---|---|---|---|---|---|---|---|',
+    // Redacted before mdCell too: escaping changes a secret that holds a backslash or a pipe.
     ...rows.map(row =>
-      `| ${[row.id, row.item, ...TARGETS.map(t => row.cells[t]), row.verdict, row.evidence].map(mdCell).join(' | ')} |`,
+      `| ${[row.id, row.item, ...TARGETS.map(t => row.cells[t]), row.verdict, row.evidence].map(cell => mdCell(redact(cell, secrets))).join(' | ')} |`,
     ),
     '',
   ];

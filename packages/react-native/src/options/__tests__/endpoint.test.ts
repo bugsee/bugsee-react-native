@@ -30,6 +30,15 @@ describe('endpointFor(ios)', () => {
       .toEqual({ [IOS_ENDPOINT_KEY]: 'https://staging.bugsee.invalid/v2' });
   });
 
+  it('keeps a run of slashes that does not end the value', () => {
+    expect(endpointFor('ios', 'https://staging.bugsee.invalid///api//'))
+      .toEqual({ [IOS_ENDPOINT_KEY]: 'https://staging.bugsee.invalid///api/v2' });
+  });
+
+  it('terminates on a value that is only slashes', () => {
+    expect(endpointFor('ios', '///')).toEqual({ [IOS_ENDPOINT_KEY]: '/v2' });
+  });
+
   it('normalises a trailing slash after /v2', () => {
     expect(endpointFor('ios', 'https://staging.bugsee.invalid/v2/'))
       .toEqual({ [IOS_ENDPOINT_KEY]: 'https://staging.bugsee.invalid/v2' });
