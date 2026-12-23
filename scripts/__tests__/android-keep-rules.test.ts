@@ -32,7 +32,7 @@ describe('Android keep rules for ReactNativeWebException', () => {
     // Top-level: the file declares the class, not a nested Static member of
     // another type. The backend routes on this exact FQCN.
     expect(src).toMatch(
-      /(?:^|\n)(?:public\s+|final\s+|public\s+final\s+|final\s+public\s+)*class\s+ReactNativeWebException\b/,
+      /(?:^|\n)(?:(?:public|final)\s+)*class\s+ReactNativeWebException\b/,
     );
     expect(src).not.toMatch(
       /class\s+\w+\s*\{[\s\S]*class\s+ReactNativeWebException\b/,

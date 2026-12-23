@@ -49,7 +49,13 @@ export function endpointFor(
 
   // Strip a trailing slash first, so a value ending in "/" does not become
   // "…//v2" and one ending in "/v2/" is recognised as already versioned.
-  const base = trimmed.replace(/\/+$/, '');
+  // A loop, not /\/+$/: that pattern is quadratic on a long run of slashes
+  // that does not end the string.
+  let end = trimmed.length;
+  while (trimmed[end - 1] === '/') {
+    end -= 1;
+  }
+  const base = trimmed.slice(0, end);
   return {
     [IOS_ENDPOINT_KEY]: base.endsWith(VERSION_SEGMENT)
       ? base

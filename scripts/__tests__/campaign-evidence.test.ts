@@ -297,6 +297,31 @@ describe('buildRows and rendering', () => {
     expect(buildRows([items[1]!], [], [{ id: 'API-38', target: 'B', cell: 'N/A (x)', evidence: '' }])[0]!.evidence).toBe('');
   });
 
+  it('escapes a backslash in a Markdown cell, so it cannot undo the escape of a pipe', () => {
+    const rows = buildRows([{ id: 'API-1', item: 'a\\|b', proofs: [] }], [], []);
+    expect(renderMarkdown(rows, [], [])).toContain('| API-1 | a\\\\\\|b |');
+  });
+
+  it('leaves other backslashes alone, so a path in a code span is not doubled', () => {
+    const rows = buildRows([{ id: 'API-1', item: '`C:\\temp\\report.log`', proofs: [] }], [], []);
+    expect(renderMarkdown(rows, [], [])).toContain('| API-1 | `C:\\temp\\report.log` |');
+  });
+
+  it('redacts a secret in a header line', () => {
+    expect(renderMarkdown([], ['token 1f2e3d4c5b6a'], ['1f2e3d4c5b6a'])).toContain('- token [redacted]\n');
+  });
+
+  it('does not let a secret ending in backslashes take the escape of a pipe', () => {
+    const rows = buildRows([{ id: 'API-1', item: 'abcdefgh\\|tail', proofs: [] }], [], []);
+    expect(renderMarkdown(rows, [], ['abcdefgh\\\\\\'])).toContain('| API-1 | abcdefgh\\\\\\|tail |');
+  });
+
+  it('redacts a secret that Markdown escaping would change', () => {
+    const secret = 'pass\\word|1234';
+    const rows = buildRows([{ id: 'API-1', item: `x ${secret}`, proofs: [] }], [], []);
+    expect(renderMarkdown(rows, [], [secret])).toContain('| API-1 | x [redacted] |');
+  });
+
   it('renders Markdown and CSV, escaping pipes, and redacts every secret', () => {
     const secret = '1f2e3d4c-5b6a-4789-8abc-def012345678';
     const rows = buildRows([{ id: 'API-1', item: `a | b ${secret}`, proofs: [] }], [], [

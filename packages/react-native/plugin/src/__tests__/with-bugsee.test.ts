@@ -445,7 +445,7 @@ describe('withBugsee through the Expo mod compiler', () => {
       expect(read('pbxproj')).toContain(`export BUGSEE_ENDPOINT='${ENDPOINT}'`);
       expect(read('scheme')).toContain(`export BUGSEE_ENDPOINT='${ENDPOINT}'&#10;`);
       expect(read('infoPlist')).toMatch(
-        new RegExp(`<key>BugseeReactNativeEndpoint</key>\\s*<string>${ENDPOINT.replace(/\./g, '\\.')}/v2</string>`),
+        new RegExp(`<key>BugseeReactNativeEndpoint</key>\\s*<string>${ENDPOINT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/v2</string>`),
       );
     });
 
