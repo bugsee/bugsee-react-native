@@ -169,6 +169,8 @@ test.each([
   ['an escaped echo', '{"data":"{\\"email\\":\\"a@b.co\\",\\"password\\":\\"hunter2\\"}"}'],
   ['an escaped echo with spaces', '{"data": "{\\"email\\": \\"a@b.co\\", \\"password\\" : \\"hunter2\\"}"}'],
   ['an escaped quote inside the password', '{"data":"{\\"password\\":\\"hun\\\\\\"ter2\\"}"}'],
+  ['a backslash spelled \\u005c ending the password', '{"data":"{\\"password\\":\\"hunter2\\u005c\\\\\\"}"}'],
+  ['quotes spelled \\u0022', '{"data":"{\\u0022password\\u0022:\\u0022hunter2\\u0022}"}'],
   ['an escaped backslash ending the password', '{"data":"{\\"password\\":\\"hunter2\\\\\\\\\\"}"}'],
 ])('filter redacts the password in %s', (_n, body) => {
   const out = (SHOP_NETWORK_FILTER(event(body)) as NetworkFilterEvent).body as string;

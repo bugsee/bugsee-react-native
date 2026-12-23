@@ -371,25 +371,30 @@ export function redact(text: string, secrets: readonly string[]): string {
   return out;
 }
 
+/**
+ * Escapes pipes for a table cell. Backslashes directly before a pipe are doubled, or they would undo its escape;
+ * others stay, because inside a code span (a Windows path) a doubled one shows as two.
+ */
 function mdCell(text: string): string {
-  return text.replace(/[\\|]/g, '\\$&').replace(/\r?\n/g, ' ');
+  return text.replace(/(?<!\\)(\\*)\|/g, '$1$1\\|').replace(/\r?\n/g, ' ');
 }
 
 export function renderMarkdown(rows: readonly EvidenceRow[], header: readonly string[], secrets: readonly string[]): string {
   const lines = [
     '# Beta campaign evidence',
     '',
-    ...header.map(line => `- ${line}`),
+    ...header.map(line => `- ${redact(line, secrets)}`),
     '',
     '| ID | Item | A (WOD_LX1) | S (sim) | X (XS) | B | STG | Verdict | Evidence / notes |',
     '|---|---|---|---|---|---|---|---|---|',
-    // Redacted before mdCell too: escaping changes a secret that holds a backslash or a pipe.
+    // Redacted before mdCell, not after: escaping changes a secret that holds a pipe, and redacting the escaped
+    // text could remove the backslash that escapes one.
     ...rows.map(row =>
       `| ${[row.id, row.item, ...TARGETS.map(t => row.cells[t]), row.verdict, row.evidence].map(cell => mdCell(redact(cell, secrets))).join(' | ')} |`,
     ),
     '',
   ];
-  return redact(lines.join('\n'), secrets);
+  return lines.join('\n');
 }
 
 export function renderCsv(rows: readonly EvidenceRow[], secrets: readonly string[]): string {

@@ -302,6 +302,20 @@ describe('buildRows and rendering', () => {
     expect(renderMarkdown(rows, [], [])).toContain('| API-1 | a\\\\\\|b |');
   });
 
+  it('leaves other backslashes alone, so a path in a code span is not doubled', () => {
+    const rows = buildRows([{ id: 'API-1', item: '`C:\\temp\\report.log`', proofs: [] }], [], []);
+    expect(renderMarkdown(rows, [], [])).toContain('| API-1 | `C:\\temp\\report.log` |');
+  });
+
+  it('redacts a secret in a header line', () => {
+    expect(renderMarkdown([], ['token 1f2e3d4c5b6a'], ['1f2e3d4c5b6a'])).toContain('- token [redacted]\n');
+  });
+
+  it('does not let a secret ending in backslashes take the escape of a pipe', () => {
+    const rows = buildRows([{ id: 'API-1', item: 'abcdefgh\\|tail', proofs: [] }], [], []);
+    expect(renderMarkdown(rows, [], ['abcdefgh\\\\\\'])).toContain('| API-1 | abcdefgh\\\\\\|tail |');
+  });
+
   it('redacts a secret that Markdown escaping would change', () => {
     const secret = 'pass\\word|1234';
     const rows = buildRows([{ id: 'API-1', item: `x ${secret}`, proofs: [] }], [], []);

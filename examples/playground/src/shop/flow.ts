@@ -52,10 +52,11 @@ const PASSWORD = /("password"\s*:\s*)"(?:[^"\\]|\\.)*"/g;
  * The same field one JSON level down, inside a JSON string: an echo service (httpbin `/anything`) returns the
  * request body as `"data": "{\"email\":…,\"password\":\"hunter2\"}"`. Inside the value, `\\` starts an escape of
  * the inner JSON (`\\\"` and `\\\\` are its quote and backslash, `\\n` its newline), `\X` is an escape of the outer
- * one, and `\"` ends the value. No two alternatives match the same text, so a failed match cannot backtrack
- * exponentially.
+ * one, and `\"` ends the value. The outer JSON may also spell a quote `\u0022` and a backslash `\u005c`. No two
+ * alternatives match the same text, so a failed match cannot backtrack exponentially.
  */
-const ESCAPED_PASSWORD = /(\\"password\\"\s*:\s*)\\"(?:\\\\(?:\\[\s\S]|[^"\\])|\\[^"\\]|[^"\\])*\\"/g;
+const ESCAPED_PASSWORD =
+  /((?:\\"|\\u0022)password(?:\\"|\\u0022)\s*:\s*)(?:\\"|\\u0022)(?:(?:\\\\|\\u005[cC])(?:\\u[\da-fA-F]{4}|\\[^u]|[^"\\])|\\(?!u0022|u005[cC])[^"\\]|[^"\\])*(?:\\"|\\u0022)/g;
 
 /** Redacts the password value in a JSON body, and in a JSON body echoed back inside another JSON string. */
 export const redactPasswords = (body: string): string =>

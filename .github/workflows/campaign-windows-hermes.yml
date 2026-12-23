@@ -109,7 +109,10 @@ jobs:
             require("fs").writeFileSync(process.env.RUNNER_TEMP + "/debug-id", id);
           ' "$map"
           apk=outputs/apk/release/app-release.apk
-          unzip -o -q "$apk" assets/index.android.bundle -d "$RUNNER_TEMP/apk"
+          # jar, from setup-java: the Windows image no longer ships unzip.
+          cp "$apk" "$RUNNER_TEMP/app.apk"
+          mkdir -p "$RUNNER_TEMP/apk"
+          (cd "$RUNNER_TEMP/apk" && jar xf ../app.apk assets/index.android.bundle)
           id="$(cat "$RUNNER_TEMP/debug-id")"
           if grep -a -q "$id" "$RUNNER_TEMP/apk/assets/index.android.bundle"; then
             echo "bytecode carries $id"
@@ -230,7 +233,10 @@ jobs:
             require("fs").writeFileSync(process.env.RUNNER_TEMP + "/debug-id", id);
           ' "$map"
           apk=outputs/apk/release/app-release.apk
-          unzip -o -q "$apk" assets/index.android.bundle -d "$RUNNER_TEMP/apk"
+          # jar, from setup-java: the Windows image no longer ships unzip.
+          cp "$apk" "$RUNNER_TEMP/app.apk"
+          mkdir -p "$RUNNER_TEMP/apk"
+          (cd "$RUNNER_TEMP/apk" && jar xf ../app.apk assets/index.android.bundle)
           id="$(cat "$RUNNER_TEMP/debug-id")"
           if grep -a -q "$id" "$RUNNER_TEMP/apk/assets/index.android.bundle"; then
             echo "bytecode carries $id"
@@ -337,7 +343,10 @@ jobs:
             require("fs").writeFileSync(process.env.RUNNER_TEMP + "/debug-id", id);
           ' "$map"
           apk=outputs/apk/release/app-release.apk
-          unzip -o -q "$apk" assets/index.android.bundle -d "$RUNNER_TEMP/apk"
+          # jar, from setup-java: the Windows image no longer ships unzip.
+          cp "$apk" "$RUNNER_TEMP/app.apk"
+          mkdir -p "$RUNNER_TEMP/apk"
+          (cd "$RUNNER_TEMP/apk" && jar xf ../app.apk assets/index.android.bundle)
           id="$(cat "$RUNNER_TEMP/debug-id")"
           if grep -a -q "$id" "$RUNNER_TEMP/apk/assets/index.android.bundle"; then
             echo "bytecode carries $id"
