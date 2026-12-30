@@ -11204,10 +11204,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"node-forge@npm:^1.4.4":
-  version: 1.4.4
-  resolution: "node-forge@npm:1.4.4"
-  checksum: 10c0/91916e521451b6d4b469213a8f17900d42cb13d49063a8401b6cf5456a4aec973917d8f41ee84edcf55b8f7f0ad77ba1852c01e3de59e023a2e1318f3973531f
+"node-forge@npm:^1.5.0":
+  version: 1.6.0
+  resolution: "node-forge@npm:1.6.0"
+  checksum: 10c0/6e8cea5f682c340e8723e6e3bb2b94c20e430f6f40d5f2de729621e9549c394710ed45de78f1ba1e070317f40e3d74f47da64dad93ee8890d850ae1874d348fe
   languageName: node
   linkType: hard
 
@@ -13293,9 +13293,9 @@ __metadata:
   linkType: hard
 
 "tar@npm:^8.0.2":
-  version: 8.1.7
-  resolution: "tar@npm:8.1.7"
-  checksum: 10c0/58a86ff76dc84a473b10fda1b42e1c52cf7813e48740ae864fe0468946f02cdab782a6cd1915d421b3a1ab23b3248bf62915ebcf22a843d50c17a8c4f117aa66
+  version: 8.2.3
+  resolution: "tar@npm:8.2.3"
+  checksum: 10c0/a77d440c82e2bca987b5213d13d93cf631f8b907fc96acdc304d8ff0edb195ab37f042c891bd45f7fe9ce82c692c8ee04f2c7bdb9f370d47e70fbe827a3cc2aa
   languageName: node
   linkType: hard
 
